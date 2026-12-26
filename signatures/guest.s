@@ -628,10 +628,35 @@ QUICK strncmp
 2:  sbb eax, eax
     or eax, 1
     ret
-// From some size on the Mac's own functions are worth the lock.
+// The functions for memory are the program's own code at every length: the Mac's are no faster than 64 bytes at a time from
+// some length on, but they need the runtime's lock, which threads that copy at once would wait for.
 QUICK memcmp
-    cmp r8, 128
-    ja 9f
+    cmp r8, 64
+    jb 1f
+6:  movdqu xmm0, [rcx]
+    movdqu xmm1, [rcx + 16]
+    movdqu xmm2, [rdx]
+    movdqu xmm3, [rdx + 16]
+    pcmpeqb xmm0, xmm2
+    pcmpeqb xmm1, xmm3
+    pand xmm0, xmm1
+    movdqu xmm1, [rcx + 32]
+    movdqu xmm2, [rcx + 48]
+    movdqu xmm3, [rdx + 32]
+    movdqu xmm4, [rdx + 48]
+    pcmpeqb xmm1, xmm3
+    pcmpeqb xmm2, xmm4
+    pand xmm0, xmm1
+    pand xmm0, xmm2
+    pmovmskb eax, xmm0
+    cmp eax, 0xFFFF
+    // It is one of these 64.
+    jne 1f
+    add rcx, 64
+    add rdx, 64
+    sub r8, 64
+    cmp r8, 64
+    jae 6b
 1:  cmp r8, 8
     jb 2f
     mov rax, [rcx]
@@ -663,14 +688,11 @@ QUICK memcmp
 5:  sbb eax, eax
     or eax, 1
     ret
-9:
-// The end is read before anything is written, and each part before it is, so that the places may overlap as long as the
-// target doesn't begin within the source.
-.irp name, memcpy, memmove
-QUICK \name
+// r8 bytes from rdx to rcx, with rax as it is. The places may overlap. One end is read before anything is written, and each part
+// before it is; where the target begins within the source, it goes from the end to the beginning.
+.macro COPY
     cmp r8, 32
     ja 3f
-    mov rax, rcx
     cmp r8, 16
     jae 2f
     cmp r8, 8
@@ -704,16 +726,28 @@ QUICK \name
     movdqu [rcx], xmm0
     movdqu [rcx + r8 - 16], xmm1
     ret
-3:  cmp r8, 512
-    ja 9f
-    mov rax, rcx
-    sub rax, rdx
-    cmp rax, r8
-    jb 9f
-    mov rax, rcx
+3:  mov r9, rcx
+    sub r9, rdx
+    cmp r9, r8
+    jb 7f
     movdqu xmm4, [rdx + r8 - 32]
     movdqu xmm5, [rdx + r8 - 16]
     lea r9, [rcx + r8 - 32]
+    cmp r8, 128
+    jb 4f
+    lea r10, [rcx + r8 - 96]
+6:  movdqu xmm0, [rdx]
+    movdqu xmm1, [rdx + 16]
+    movdqu xmm2, [rdx + 32]
+    movdqu xmm3, [rdx + 48]
+    movdqu [rcx], xmm0
+    movdqu [rcx + 16], xmm1
+    movdqu [rcx + 32], xmm2
+    movdqu [rcx + 48], xmm3
+    add rdx, 64
+    add rcx, 64
+    cmp rcx, r10
+    jb 6b
 4:  movdqu xmm0, [rdx]
     movdqu xmm1, [rdx + 16]
     movdqu [rcx], xmm0
@@ -725,11 +759,54 @@ QUICK \name
     movdqu [r9], xmm4
     movdqu [r9 + 16], xmm5
     ret
+7:  movdqu xmm4, [rdx]
+    movdqu xmm5, [rdx + 16]
+    cmp r8, 96
+    jbe 4f
+6:  movdqu xmm0, [rdx + r8 - 16]
+    movdqu xmm1, [rdx + r8 - 32]
+    movdqu xmm2, [rdx + r8 - 48]
+    movdqu xmm3, [rdx + r8 - 64]
+    movdqu [rcx + r8 - 16], xmm0
+    movdqu [rcx + r8 - 32], xmm1
+    movdqu [rcx + r8 - 48], xmm2
+    movdqu [rcx + r8 - 64], xmm3
+    sub r8, 64
+    cmp r8, 96
+    ja 6b
+4:  movdqu xmm0, [rdx + r8 - 16]
+    movdqu xmm1, [rdx + r8 - 32]
+    movdqu [rcx + r8 - 16], xmm0
+    movdqu [rcx + r8 - 32], xmm1
+    sub r8, 32
+    cmp r8, 32
+    ja 4b
+    movdqu [rcx], xmm4
+    movdqu [rcx + 16], xmm5
+    ret
+.endm
+.irp name, memcpy, memmove, RtlMoveMemory, RtlCopyMemory
+QUICK \name
+    mov rax, rcx
+    COPY
+.endr
+// With the target's size in rdx. What isn't right is the runtime's to say.
+.irp name, memcpy_s, memmove_s
+QUICK \name
+    cmp rdx, r9
+    jb 9f
+    test rcx, rcx
+    jz 9f
+    test r8, r8
+    jz 9f
+    mov rdx, r8
+    mov r8, r9
+    xor eax, eax
+    COPY
 9:
 .endr
-QUICK memset
-    cmp r8, 512
-    ja 9f
+// r8 bytes of dl's value from rcx on, which is the result.
+.macro FILL
     movzx eax, dl
     mov r9, 0x0101010101010101
     imul r9, rax
@@ -757,13 +834,34 @@ QUICK memset
 2:  movq xmm0, r9
     punpcklqdq xmm0, xmm0
     lea r9, [rcx + r8 - 16]
+    cmp r8, 96
+    jb 3f
+    lea r10, [rcx + r8 - 80]
+6:  movdqu [rcx], xmm0
+    movdqu [rcx + 16], xmm0
+    movdqu [rcx + 32], xmm0
+    movdqu [rcx + 48], xmm0
+    add rcx, 64
+    cmp rcx, r10
+    jb 6b
 3:  movdqu [rcx], xmm0
     add rcx, 16
     cmp rcx, r9
     jb 3b
     movdqu [r9], xmm0
     ret
-9:
+.endm
+QUICK memset
+    FILL
+QUICK RtlFillMemory
+    mov r9, rdx
+    mov edx, r8d
+    mov r8, r9
+    FILL
+QUICK RtlZeroMemory
+    mov r8, rdx
+    xor edx, edx
+    FILL
 .irp name, strchr, wcschr
 QUICK \name
     .ifc \name, strchr

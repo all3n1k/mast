@@ -961,21 +961,38 @@ QUICK \name
     pop esi
     ret
 .endr
-.irp name, memcpy, memmove
-QUICK \name
-    mov edx, [esp + 12]
-    cmp edx, 512
-    ja 9f
+// The functions for memory, see the same in guest.s. `args` is what a function takes off the stack.
+.macro COPY args
     mov eax, [esp + 4]
     mov ecx, [esp + 8]
+    mov edx, [esp + 12]
     cmp edx, 16
     jb 2f
     sub eax, ecx
     cmp eax, edx
-    jb 9f
     mov eax, [esp + 4]
+    jb 7f
     movdqu xmm1, [ecx + edx - 16]
     lea edx, [eax + edx - 16]
+    // Another 64 as long as there are more than 16 behind them.
+    sub edx, eax
+    cmp edx, 64
+    lea edx, [edx + eax]
+    jbe 1f
+    sub edx, 64
+6:  movdqu xmm0, [ecx]
+    movdqu xmm2, [ecx + 16]
+    movdqu xmm3, [ecx + 32]
+    movdqu xmm4, [ecx + 48]
+    movdqu [eax], xmm0
+    movdqu [eax + 16], xmm2
+    movdqu [eax + 32], xmm3
+    movdqu [eax + 48], xmm4
+    add ecx, 64
+    add eax, 64
+    cmp eax, edx
+    jb 6b
+    add edx, 64
 1:  movdqu xmm0, [ecx]
     movdqu [eax], xmm0
     add ecx, 16
@@ -984,26 +1001,193 @@ QUICK \name
     jb 1b
     movdqu [edx], xmm1
     mov eax, [esp + 4]
-    ret
+    ret \args
+7:  movdqu xmm1, [ecx]
+    cmp edx, 80
+    jbe 4f
+6:  movdqu xmm0, [ecx + edx - 16]
+    movdqu xmm2, [ecx + edx - 32]
+    movdqu xmm3, [ecx + edx - 48]
+    movdqu xmm4, [ecx + edx - 64]
+    movdqu [eax + edx - 16], xmm0
+    movdqu [eax + edx - 32], xmm2
+    movdqu [eax + edx - 48], xmm3
+    movdqu [eax + edx - 64], xmm4
+    sub edx, 64
+    cmp edx, 80
+    ja 6b
+4:  movdqu xmm0, [ecx + edx - 16]
+    movdqu [eax + edx - 16], xmm0
+    sub edx, 16
+    cmp edx, 16
+    ja 4b
+    movdqu [eax], xmm1
+    ret \args
 2:  cmp edx, 8
     jb 3f
     movq xmm0, qword ptr [ecx]
     movq xmm1, qword ptr [ecx + edx - 8]
     movq qword ptr [eax], xmm0
     movq qword ptr [eax + edx - 8], xmm1
-    ret
+    ret \args
 3:  cmp edx, 4
     jb 4f
     movd xmm0, dword ptr [ecx]
     movd xmm1, dword ptr [ecx + edx - 4]
     movd dword ptr [eax], xmm0
     movd dword ptr [eax + edx - 4], xmm1
-    ret
+    ret \args
 4:  test edx, edx
-    jnz 9f
-    ret
-9:
+    jz 5f
+    push ebx
+    push esi
+    mov esi, edx
+    shr esi, 1
+    mov bl, [ecx]
+    mov bh, [ecx + edx - 1]
+    mov cl, [ecx + esi]
+    mov [eax], bl
+    mov [eax + edx - 1], bh
+    mov [eax + esi], cl
+    pop esi
+    pop ebx
+5:  ret \args
+.endm
+.irp name, memcpy, memmove
+QUICK \name
+    COPY 0
 .endr
+.irp name, RtlMoveMemory, RtlCopyMemory
+QUICK \name
+    COPY 12
+.endr
+// edx bytes of xmm0's from eax on.
+.macro FILL args
+    cmp edx, 16
+    jb 2f
+    lea edx, [eax + edx - 16]
+    mov ecx, edx
+    sub ecx, eax
+    cmp ecx, 64
+    jbe 1f
+    lea ecx, [edx - 64]
+6:  movdqu [eax], xmm0
+    movdqu [eax + 16], xmm0
+    movdqu [eax + 32], xmm0
+    movdqu [eax + 48], xmm0
+    add eax, 64
+    cmp eax, ecx
+    jb 6b
+1:  movdqu [eax], xmm0
+    add eax, 16
+    cmp eax, edx
+    jb 1b
+    movdqu [edx], xmm0
+    mov eax, [esp + 4]
+    ret \args
+2:  cmp edx, 8
+    jb 3f
+    movq qword ptr [eax], xmm0
+    movq qword ptr [eax + edx - 8], xmm0
+    ret \args
+3:  cmp edx, 4
+    jb 4f
+    movd dword ptr [eax], xmm0
+    movd dword ptr [eax + edx - 4], xmm0
+    ret \args
+4:  test edx, edx
+    jz 5f
+    movd ecx, xmm0
+    mov [eax], cl
+    mov [eax + edx - 1], cl
+    shr edx, 1
+    mov [eax + edx], cl
+5:  ret \args
+.endm
+QUICK memset
+    movzx ecx, byte ptr [esp + 8]
+    imul ecx, ecx, 0x01010101
+    movd xmm0, ecx
+    pshufd xmm0, xmm0, 0
+    mov eax, [esp + 4]
+    mov edx, [esp + 12]
+    FILL 0
+QUICK RtlFillMemory
+    movzx ecx, byte ptr [esp + 12]
+    imul ecx, ecx, 0x01010101
+    movd xmm0, ecx
+    pshufd xmm0, xmm0, 0
+    mov eax, [esp + 4]
+    mov edx, [esp + 8]
+    FILL 12
+QUICK RtlZeroMemory
+    pxor xmm0, xmm0
+    mov eax, [esp + 4]
+    mov edx, [esp + 8]
+    FILL 8
+QUICK memcmp
+    push esi
+    push edi
+    mov esi, [esp + 12]
+    mov edi, [esp + 16]
+    mov ecx, [esp + 20]
+    cmp ecx, 64
+    jb 1f
+6:  movdqu xmm0, [esi]
+    movdqu xmm1, [esi + 16]
+    movdqu xmm2, [edi]
+    movdqu xmm3, [edi + 16]
+    pcmpeqb xmm0, xmm2
+    pcmpeqb xmm1, xmm3
+    pand xmm0, xmm1
+    movdqu xmm1, [esi + 32]
+    movdqu xmm2, [esi + 48]
+    movdqu xmm3, [edi + 32]
+    movdqu xmm4, [edi + 48]
+    pcmpeqb xmm1, xmm3
+    pcmpeqb xmm2, xmm4
+    pand xmm0, xmm1
+    pand xmm0, xmm2
+    pmovmskb eax, xmm0
+    cmp eax, 0xFFFF
+    jne 1f
+    add esi, 64
+    add edi, 64
+    sub ecx, 64
+    cmp ecx, 64
+    jae 6b
+1:  cmp ecx, 4
+    jb 2f
+    mov eax, [esi]
+    mov edx, [edi]
+    cmp eax, edx
+    jne 3f
+    add esi, 4
+    add edi, 4
+    sub ecx, 4
+    jmp 1b
+3:  bswap eax
+    bswap edx
+    cmp eax, edx
+    jmp 5f
+2:  test ecx, ecx
+    jz 4f
+    movzx eax, byte ptr [esi]
+    movzx edx, byte ptr [edi]
+    inc esi
+    inc edi
+    dec ecx
+    cmp eax, edx
+    je 2b
+5:  sbb eax, eax
+    or eax, 1
+    pop edi
+    pop esi
+    ret
+4:  xor eax, eax
+    pop edi
+    pop esi
+    ret
 QUICK _finite
     mov eax, [esp + 8]
     and eax, 0x7FF00000
