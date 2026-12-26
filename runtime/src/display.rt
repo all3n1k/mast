@@ -83,10 +83,10 @@ fn settings<S: Sys>(s: &S, name: u64, which: u64, to: u64, narrow: bool) -> Answ
         if which >= n { return Ok(0); }
         m
     };
-    // What the program says it has room for; 0 is taken for all of it, as Windows does.
+    // What the program says it has room for. No DEVMODE is without the rate, so a smaller number isn't one that a program set: Mafia II's
+    // Definitive Edition has what was on its stack there, and takes the mode for granted. Then it is all of today's.
     let said = s.r16(to + p.version + 4)?;
-    let room = if said == 0 { p.size } else { least(said, p.size) };
-    if room < p.rate + 4 { set_last_error(s, 87); return Ok(0); }
+    let room = if said < p.rate + 4 { p.size } else { least(said, p.size) };
     let b = s.span(to, room, WRITE)?;
     fill(b, 0, room);
     let device = b"cdd";
