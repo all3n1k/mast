@@ -11,7 +11,7 @@ rm -rf "${out:?}" && mkdir -p "$out"
 mast=${MAST:-$PWD/build/mast.framework/Helpers/mast}
 export MAST_CONTAINERS="$out/containers" MAST_TRANSLATIONS="$out/translations" MAST_LOGS=none MAST_CHOICES="$out/choices.conf"
 unset MAST_BRIDGES MTL_HUD_ENABLED
-x86_64-w64-mingw32-gcc -O2 -Wall -static tests/graphics/mixed.c -o "$out/mixed.exe" -ld3d9 -ld3d11 -ldxgi -ldxguid
+x86_64-w64-mingw32-gcc -O2 -Wall -static tests/graphics/mixed.c -o "$out/mixed.exe" -ld3d9 -ld3d11 -ldxgi -ldxguid -ld3dcompiler_47
 [ -d "$HOME/Library/Application Support/Mast/D3DMetal" ] || echo "no D3DMetal here: Mullion alone"
 bad=0
 for engine in D3DMetal Mullion; do
