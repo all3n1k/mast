@@ -343,7 +343,7 @@ struct Sink final : IWbemObjectSink {
     STDMETHODIMP SetStatus(LONG flags, HRESULT r, BSTR, IWbemClassObject *) override { if (flags == WBEM_STATUS_COMPLETE) { end = r; SetEvent(event); } return S_OK; }
 };
 static void without_waiting() {
-    Sink s, bad;
+    static Sink s, bad;             // the last Release may come after SetStatus
     ok(cim->ExecQueryAsync(Bstr(L"WQL"), Bstr(L"SELECT * FROM Win32_LogicalDisk WHERE DeviceID='C:'"), 0, nullptr, &s), "ExecQueryAsync");
     number(WaitForSingleObject(s.event, 20000), WAIT_OBJECT_0, "SetStatus came"); is(s.end, S_OK, "its result"); number(s.objects, 1, "one object came"); text(s.name.c_str(), L"C:", "which");
     ok(cim->ExecQueryAsync(Bstr(L"WQL"), Bstr(L"SELECT * FROM Win32_Nothing"), 0, nullptr, &bad), "ExecQueryAsync");
