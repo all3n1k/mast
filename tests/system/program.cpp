@@ -705,6 +705,8 @@ static void state(DWORD now) {
 static VOID WINAPI control(DWORD c) { if (c == SERVICE_CONTROL_STOP) { state(SERVICE_STOP_PENDING); SetEvent(stop); } }
 static VOID WINAPI service_main(DWORD, LPSTR *) {
     stop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    // A service is in session 0: what it names is the machine's, also with Local\ before it.
+    CreateMutexA(NULL, FALSE, "MastServiceBare"); CreateMutexA(NULL, FALSE, "Local\\MastServiceLocal"); CreateMutexA(NULL, FALSE, "Global\\MastServiceGlobal");
     status_handle = RegisterServiceCtrlHandlerA("MastTest", control);
     state(SERVICE_RUNNING);
     WaitForSingleObject(stop, 20000);
@@ -739,6 +741,11 @@ static void services() {
     CHECK(f->dwResetPeriod == 60 && f->cActions == 2 && f->lpsaActions[0].Delay == 1000 && !f->lpRebootMsg && !wcscmp(f->lpCommand, L"cmd"));
     CHECK(StartServiceA(s, 0, NULL));
     IS(wait_for(s, SERVICE_RUNNING), SERVICE_RUNNING);
+    for (std::string name : { "MastServiceBare", "MastServiceLocal", "MastServiceGlobal" }) {
+        HANDLE h = OpenMutexA(SYNCHRONIZE, FALSE, ("Global\\" + name).c_str());
+        CHECK(h); CloseHandle(h);
+        FAILS(OpenMutexA(SYNCHRONIZE, FALSE, name.c_str()), ERROR_FILE_NOT_FOUND);
+    }
     FAILS(StartServiceA(s, 0, NULL), ERROR_SERVICE_ALREADY_RUNNING);
     SERVICE_STATUS st;
     CHECK(ControlService(s, SERVICE_CONTROL_STOP, &st));

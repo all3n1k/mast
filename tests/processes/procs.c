@@ -158,6 +158,19 @@ static int child(int argc, char **argv) {
         if (ReleaseSemaphore(sem, 6, &before) || GetLastError() != ERROR_TOO_MANY_POSTS) return 238;
         ExitProcess(0);
     }
+    if (!strcmp(what, "places")) {
+        // The machine's event is signalled and the session's isn't; the sections' first bytes are G and L.
+        HANDLE g = OpenEventA(SYNCHRONIZE, FALSE, "Global\\MastPlace"), l = OpenEventA(SYNCHRONIZE, FALSE, "MastPlace"), m = OpenEventA(SYNCHRONIZE, FALSE, "Local\\MastPlace");
+        if (!g || !l || !m) return 1;
+        if (WaitForSingleObject(g, 0) != WAIT_OBJECT_0 || WaitForSingleObject(l, 0) != WAIT_TIMEOUT || WaitForSingleObject(m, 0) != WAIT_TIMEOUT) return 2;
+        const char *names[] = { "Global\\MastPlaceMap", "MastPlaceMap", "Local\\MastPlaceMap" };
+        for (int i = 0; i < 3; i++) {
+            HANDLE h = OpenFileMappingA(FILE_MAP_READ, FALSE, names[i]);
+            char *v = h ? MapViewOfFile(h, FILE_MAP_READ, 0, 0, 0) : NULL;
+            if (!v || *v != (i ? 'L' : 'G')) return 3 + i;
+        }
+        return 0;
+    }
     if (!strcmp(what, "parent")) {
         // The one that started it waits for it, so it runs.
         return 0;
@@ -779,6 +792,47 @@ static void shared_objects(void) {
     CHECK(!OpenEventA(SYNCHRONIZE, FALSE, "MastTestEvent") && GetLastError() == ERROR_FILE_NOT_FOUND);
 }
 
+// `Global\name` is an object of the machine's, `name` and `Local\name` one of the session's: a program may have both.
+static void places(void) {
+    const char *names[] = { "Global\\MastPlace", "MastPlace", "Local\\MastPlace" };
+    HANDLE all[7][3];
+    for (int kind = 0; kind < 7; kind++) for (int i = 0; i < 3; i++) {
+        char name[64];
+        snprintf(name, sizeof name, "%s%s", names[i], (const char *[]) { "", "Mutex", "Sem", "Timer", "Map", "Job", "Wide" }[kind]);
+        wchar_t wide[64];
+        swprintf(wide, 64, L"%hs", name);
+        SetLastError(0);
+        all[kind][i] = kind == 0 ? CreateEventA(NULL, TRUE, i == 0, name) : kind == 1 ? CreateMutexA(NULL, TRUE, name) : kind == 2 ? CreateSemaphoreA(NULL, 0, 1, name) : kind == 3 ? CreateWaitableTimerA(NULL, TRUE, name)
+            : kind == 4 ? CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, name) : kind == 5 ? CreateJobObjectA(NULL, name) : CreateMutexW(NULL, FALSE, wide);
+        CHECK(all[kind][i] && GetLastError() == (i == 2 ? ERROR_ALREADY_EXISTS : 0));
+    }
+    for (int i = 0; i < 2; i++) { char *v = MapViewOfFile(all[4][i], FILE_MAP_WRITE, 0, 0, 0); CHECK(v); *v = i ? 'L' : 'G'; UnmapViewOfFile(v); }
+    // What NtOpenEvent calls them.
+    NTSTATUS (WINAPI *open)(HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtOpenEvent");
+    const wchar_t *full[] = { L"\\BaseNamedObjects\\MastPlace", L"\\Sessions\\1\\BaseNamedObjects\\MastPlace" };
+    for (int i = 0; i < 2; i++) {
+        UNICODE_STRING n = { (USHORT)(2 * wcslen(full[i])), (USHORT)(2 * wcslen(full[i]) + 2), (wchar_t *)full[i] };
+        OBJECT_ATTRIBUTES at = { .Length = sizeof at, .ObjectName = &n };
+        HANDLE h;
+        CHECK(open(&h, SYNCHRONIZE, &at) == 0);
+        CHECK(WaitForSingleObject(h, 0) == (i ? WAIT_TIMEOUT : WAIT_OBJECT_0));
+        CloseHandle(h);
+    }
+    PROCESS_INFORMATION pi;
+    CHECK(start(L"places", 0, NULL, FALSE, NULL, NULL, &pi));
+    DWORD code = finish(&pi);
+    if (code) printf("  the other process: %lu\n", code);
+    CHECK(code == 0);
+    // One of the two ends without the other.
+    CloseHandle(all[0][1]); CloseHandle(all[0][2]);
+    CHECK(!OpenEventA(SYNCHRONIZE, FALSE, "MastPlace") && GetLastError() == ERROR_FILE_NOT_FOUND);
+    HANDLE h = OpenEventA(SYNCHRONIZE, FALSE, "Global\\MastPlace");
+    CHECK(h);
+    CloseHandle(h);
+    for (int kind = 0; kind < 7; kind++) for (int i = kind ? 0 : 3; i < 3; i++) CloseHandle(all[kind][i]);
+    CloseHandle(all[0][0]);
+}
+
 static DWORD grandchild(void) {
     PROCESS_INFORMATION pi;
     if (!start(L"spawner", 0, NULL, FALSE, NULL, NULL, &pi)) return 0;
@@ -1032,7 +1086,7 @@ static struct { const char *name; void (*run)(void); } checks[] = {
     { "arguments", arguments }, { "inherited", inherited }, { "handle_lists", handle_lists },
     { "termination", termination }, { "suspended", suspended }, { "temporary", temporary }, { "missing", missing }, { "many", many },
     { "crt_spawn", crt_spawn }, { "shell", shell }, { "shell_names", shell_names },
-    { "named_pipes", named_pipes }, { "pipe_overlapped", pipe_overlapped }, { "call_pipe", call_pipe }, { "sections", sections }, { "shared_objects", shared_objects }, { "peers", peers }, { "file_ex", file_ex }, { "writes", writes }, { "registry_news", registry_news },
+    { "named_pipes", named_pipes }, { "pipe_overlapped", pipe_overlapped }, { "call_pipe", call_pipe }, { "sections", sections }, { "shared_objects", shared_objects }, { "places", places }, { "peers", peers }, { "file_ex", file_ex }, { "writes", writes }, { "registry_news", registry_news },
 };
 
 int main(int argc, char **argv) {

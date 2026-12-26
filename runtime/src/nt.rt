@@ -486,9 +486,7 @@ pub fn NtWriteVirtualMemory<S: Sys>(s: &S, handle: u64, to: u64, from: u64, size
 
 /// Finds an object by the name that the attributes have, or makes one.
 pub fn create_object<S: Sys>(s: &S, kind: u64, name: Wide, signal: u64, limit: u64, owner: u64) -> Result<(u64, bool), u64> {
-    // `Global\` and `Local\` are one place here.
-    let name = if name.starts(b"Global\\") { name.from(7) } else if name.starts(b"Local\\") { name.from(6) }
-        else if name.starts(b"\\BaseNamedObjects\\") { name.from(18) } else { name };
+    let name = object::full_name(s, name);
     match object::named(s, name) {
         Some(o) => return if peek(o + object::TYPE) == kind { Ok((open_handle(s, o)?, true)) } else { Err(OBJECT_TYPE_MISMATCH) },
         None => {}
@@ -515,6 +513,22 @@ pub fn passed_on<S: Sys>(s: &S, attributes: u64, h: u64) -> Result<u64, Fault> {
 pub fn created<S: Sys>(s: &S, out: u64, attributes: u64, r: Result<(u64, bool), u64>) -> Answer {
     match r { Ok((h, old)) => { s.w64(out, passed_on(s, attributes, h)?)?; Ok(if old { OBJECT_NAME_EXISTS } else { SUCCESS }) } Err(e) => Ok(e) }
 }
+/// Opens an object of a kind by the name that the attributes have: one of this process, or that another of the session has.
+pub fn open_object<S: Sys>(s: &S, kind: u64, out: u64, attributes: u64) -> Answer {
+    s.span(out, 8, WRITE)?;
+    if attributes == 0 { return Ok(INVALID_PARAMETER); }
+    let (name, _) = object_name(s, attributes)?;
+    if name.count == 0 { return Ok(OBJECT_NAME_NOT_FOUND); }
+    let name = object::full_name(s, name);
+    let r = match object::named(s, name) {
+        Some(o) => if peek(o + object::TYPE) == kind { open_handle(s, o) } else { Err(OBJECT_TYPE_MISMATCH) },
+        None => crate::shared_object::open(s, kind, name),
+    };
+    match r { Ok(h) => { s.w64(out, passed_on(s, attributes, h)?)?; Ok(SUCCESS) } Err(e) => Ok(e) }
+}
+pub fn NtOpenEvent<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64) -> Answer { open_object(s, EVENT, out, attributes) }
+pub fn NtOpenMutant<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64) -> Answer { open_object(s, MUTANT, out, attributes) }
+pub fn NtOpenSemaphore<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64) -> Answer { open_object(s, SEMAPHORE, out, attributes) }
 pub fn NtCreateEvent<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64, kind: u64, signal: u64) -> Answer {
     s.span(out, 8, WRITE)?;
     let (name, _) = object_name(s, attributes)?;
