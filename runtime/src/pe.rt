@@ -123,6 +123,15 @@ fn place(h: &Headers, b: u64, offset: u64) -> Option<u64> {
 }
 /// Whether an image has nothing but .NET's own code, which runs in processes of either kind.
 pub fn only_il<S: Sys>(s: &S, file: u64, h: &Headers, b: u64) -> bool { match runtime(s, file, h, b) { Some((flags, _)) => flags & IL_ONLY != 0, None => false } }
+/// Whether a file that says it is for x86-64 has ARM64 code among its own, as ARM64EC ones do: IMAGE_LOAD_CONFIG_DIRECTORY64, the
+/// directory 10, has CHPEMetadataPointer at 200, and that isn't 0.
+pub fn is_mixed<S: Sys>(s: &S, file: u64, h: &Headers, b: u64) -> bool {
+    let o = b + h.at + 24;
+    if h.machine != 0x8664 || h.directories <= 10 || peek16(o) != 0x20B || peek32(o + 112 + 80) == 0 { return false; }
+    let Some(at) = place(h, b, peek32(o + 112 + 80)) else { return false; };
+    let c = scratch(s, 208);
+    s.read(file, c, 208, Some(at)).unwrap_or(0) == 208 && peek32(c) >= 208 && peek(c + 200) != 0
+}
 /// Whether a program runs in a 32-bit process: one for 32-bit x86, unless it is for .NET and for any processor.
 pub fn is_narrow<S: Sys>(s: &S, file: u64, h: &Headers, b: u64) -> bool {
     h.machine == 0x14C && match runtime(s, file, h, b) { Some((flags, _)) => flags & IL_ONLY == 0 || flags & NARROW_ONLY != 0, None => true }

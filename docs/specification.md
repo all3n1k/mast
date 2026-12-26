@@ -601,6 +601,7 @@ own, `mast-host-arm.app`.
 
 - DLSS and SDL2.dll, whose DLLs are only there for x86-64.
 - Results of 16 bytes, and structures of four floats as arguments of Direct2D's functions.
+- ARM64EC files, which are ARM64 code for x86-64 programs. Mast says so and doesn't start them.
 - `StackWalk64` for ARM64, and debugging one ARM64 program from another.
 - Callbacks that lie hidden in structures can't use thread-local data.
 

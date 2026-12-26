@@ -360,6 +360,7 @@ fn enter<S: Sys>(s: &S, at: Wide, native: bool) -> Result<u64, u64> {
                 0x8664 if s.narrow() => b" is for 64-bit programs, and this process is a 32-bit one",
                 0x14C if s.narrow() => b"",
                 0x14C => b" is for 32-bit programs, and this process is a 64-bit one",
+                0x8664 if pe::is_mixed(s, file, &h, b) => b" is an ARM64EC file, ARM64 code for x86-64 programs, which Mast doesn't run yet",
                 0x8664 => b"",
                 0xAA64 => b" is for ARM64 programs, and this process is an x86 one",
                 _ => b" is for a processor that Mast doesn't run",
