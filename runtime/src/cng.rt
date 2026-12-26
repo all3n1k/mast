@@ -10,7 +10,6 @@ use crate::crypt32::tlv;
 use crate::effects::*;
 use crate::layout::set_handle;
 use crate::k_memory::free_guest;
-use crate::k_process::{KEYS, kept};
 use crate::own::{Buffer, Wide, ascii, copy, fill, give_back, keep, keep_wide, scratch};
 use crate::process::guest_keep;
 use crate::secure;
@@ -26,7 +25,8 @@ const KEY_MAGIC: u64 = 0x4D415354434B4559;
 const SECRET_MAGIC: u64 = 0x4D415354534543;
 // A key: its mark 0, its algorithm's kind 8, the mode of a cipher 16, the bytes of one that both sides have 24 and their
 // number 32, the Mac's key 40, whether it is private 48, its bits 56, whether BCryptFinalizeKeyPair made it 64. ncrypt's
-// too: the policy of its export 72, and its name, a kept Wide 80. Names are in a list, whose next is 96.
+// too: the policy of its export 72, a kept Wide with its name 80, and whether
+// it is the machine's 96.
 const K_KIND: u64 = 8;
 const K_MODE: u64 = 16;
 const K_BYTES: u64 = 24;
@@ -37,7 +37,7 @@ const K_BITS: u64 = 56;
 const K_READY: u64 = 64;
 const K_POLICY: u64 = 72;
 const K_NAME: u64 = 80;
-const K_NEXT: u64 = 96;
+const K_MACHINE: u64 = 96;
 const K_RECORD: u64 = 104;
 /// The size that BCRYPT_OBJECT_LENGTH says, which Mast doesn't need.
 const OBJECT: u64 = 64;
@@ -372,7 +372,7 @@ pub fn fresh<S: Sys>(s: &S, bits: u64) -> u64 {
     let m = s.secure(secure::NEW_KEY, secure::RSA, bits, 0, 0, 0, 0);
     if m == 0 { 0 } else { adopt(RSA, bits, m, true, s) }
 }
-pub fn by_name<S: Sys>(s: &S, w: Wide) -> u64 { let (_, k) = named(s, w); if k == 0 { 0 } else { copy_of(s, k) } }
+pub fn by_name<S: Sys>(s: &S, w: Wide) -> u64 { named(s, w, 0) }
 pub fn allow(k: u64, export: bool) { poke(k + K_POLICY, if export { 3 } else { 0 }); }
 pub fn mac_of(k: u64) -> u64 { peek(k + K_MAC) }
 pub fn public_of<S: Sys>(s: &S, h: u64) -> Option<(bool, u64, u64, u64)> {
@@ -674,7 +674,8 @@ pub fn BCryptEnumAlgorithms<S: Sys>(s: &S, operations: u64, count: u64, out: u64
 pub fn BCryptFreeBuffer<S: Sys>(s: &S, at: u64) -> Answer { if at != 0 { free_guest(s, at); } Ok(0) }
 pub fn BCryptGetFipsAlgorithmMode<S: Sys>(s: &S, to: u64) -> Answer { if to == 0 { return Ok(INVALID_PARAMETER); } s.w8(to, 0)?; Ok(SUCCESS) }
 
-// ncrypt: the same keys behind other names. Those that a program names last as long as the process.
+// ncrypt: the same keys behind other names. Those that a program names stay in the container until one deletes them, for every
+// program there, as on Windows: Epic's launcher signs in again with the key that it made when a person first did.
 
 const PROVIDER_MAGIC: u64 = 0x4D41535450525644;
 const NTE_BAD_FLAGS: u64 = 0x80090009;
@@ -710,25 +711,56 @@ pub fn NCryptIsAlgSupported<S: Sys>(s: &S, h: u64, name: u64, _flags: u64) -> An
     if !is_provider(h) { return Ok(NTE_INVALID_HANDLE); }
     Ok(match kind_of(s.wide(name)?) { Some(k) => if k >= RSA && k < PBKDF2 { 0 } else { NTE_NOT_SUPPORTED }, None => NTE_NOT_SUPPORTED })
 }
-/// The named key of this name, whose link is the first of the two, or 0.
-fn named<S: Sys>(s: &S, w: Wide) -> (u64, u64) {
-    let mut link = kept(s, KEYS);
-    while peek(link) != 0 {
-        let k = peek(link);
-        if crate::text::same(Wide { at: peek(k + K_NAME), count: peek(k + K_NAME + 8) }, w) { return (link, k); }
-        link = k + K_NEXT;
-    }
-    (0, 0)
+/// What `dpapi` keeps a named key by: whether it is the machine's, of NCRYPT_MACHINE_KEY_FLAG 0x20, or the user's, and its name in capitals.
+fn label<S: Sys>(s: &S, w: Wide, machine: u64) -> (u64, u64) {
+    let mut b = Buffer::new(s);
+    b.text(if machine != 0 { b"ncrypt machine " } else { b"ncrypt user " });
+    for i in 0..w.count { b.unit(crate::text::upper(w.get(i))); }
+    (b.at, b.size)
+}
+/// Keeps a key by its name: its kind, bits and policy, 32 bits each, and 0, then the Mac's bytes of it. As `dpapi::keep_secret` says.
+fn save<S: Sys>(s: &S, k: u64, replace: bool) -> Option<bool> {
+    let (at, n) = mac_bytes(s, k, true);
+    let mut b = Buffer::new(s);
+    b.u32(peek(k + K_KIND));
+    b.u32(peek(k + K_BITS));
+    b.u32(peek(k + K_POLICY));
+    b.u32(0);
+    b.bytes(at, n);
+    let r = crate::dpapi::keep_secret(s, label(s, Wide { at: peek(k + K_NAME), count: peek(k + K_NAME + 8) }, peek(k + K_MACHINE)), b.at, b.size, replace);
+    fill(at, 0, n);
+    fill(b.at, 0, b.size);
+    r
+}
+/// The key of a name, for a handle of its own, or 0.
+fn named<S: Sys>(s: &S, w: Wide, machine: u64) -> u64 {
+    let Some((at, n)) = crate::dpapi::kept_secret(s, label(s, w, machine)) else { return 0; };
+    if n <= 16 { return 0; }
+    let r = from_mac(s, peek32(at), peek32(at + 4), 1, at + 16, n - 16);
+    let policy = peek32(at + 8);
+    fill(at, 0, n);
+    let Ok(k) = r else { return 0; };
+    poke(k + K_POLICY, policy);
+    poke(k + K_MACHINE, machine);
+    let w = keep_wide(w);
+    poke(k + K_NAME, w.at);
+    poke(k + K_NAME + 8, w.count);
+    k
 }
 /// Another key with the same of the Mac's, for a handle of its own.
 pub fn copy_of<S: Sys>(s: &S, k: u64) -> u64 {
     let (at, n) = mac_bytes(s, k, true);
     match from_mac(s, peek(k + K_KIND), peek(k + K_BITS), 1, at, n) {
-        Ok(c) => { poke(c + K_POLICY, peek(k + K_POLICY)); let w = keep_wide(Wide { at: peek(k + K_NAME), count: peek(k + K_NAME + 8) }); poke(c + K_NAME, w.at); poke(c + K_NAME + 8, w.count); c }
+        Ok(c) => {
+            poke(c + K_POLICY, peek(k + K_POLICY));
+            poke(c + K_MACHINE, peek(k + K_MACHINE));
+            if peek(k + K_NAME) != 0 { let w = keep_wide(Wide { at: peek(k + K_NAME), count: peek(k + K_NAME + 8) }); poke(c + K_NAME, w.at); poke(c + K_NAME + 8, w.count); }
+            c
+        }
         Err(_) => 0,
     }
 }
-/// NCryptCreatePersistedKey. Partial: a named key is gone when the process ends.
+/// NCryptCreatePersistedKey. Partial: NCRYPT_OVERWRITE_KEY_FLAG 0x80 and NCRYPT_MACHINE_KEY_FLAG 0x20 are the flags that count.
 pub fn NCryptCreatePersistedKey<S: Sys>(s: &S, h: u64, out: u64, algorithm: u64, name: u64, _legacy: u64, flags: u64) -> Answer {
     if !is_provider(h) { return Ok(NTE_INVALID_HANDLE); }
     s.span(out, s.word(out), WRITE)?;
@@ -737,39 +769,38 @@ pub fn NCryptCreatePersistedKey<S: Sys>(s: &S, h: u64, out: u64, algorithm: u64,
     let mut w = Wide { at: 0, count: 0 };
     if name != 0 {
         w = s.wide(name)?;
-        // NCRYPT_OVERWRITE_KEY_FLAG 0x80
-        let (link, old) = named(s, w);
-        if old != 0 { if flags & 0x80 == 0 { return Ok(NTE_EXISTS); } poke(link, peek(old + K_NEXT)); drop_key(s, old); }
+        if flags & 0x80 == 0 { let old = named(s, w, flags & 0x20); if old != 0 { drop_key(s, old); return Ok(NTE_EXISTS); } }
     }
     let k = new_key(kind, 0);
     poke(k + K_BITS, if kind == RSA { 2048 } else { curve_of(kind) });
     poke(k + K_PRIVATE, 1);
+    poke(k + K_MACHINE, flags & 0x20 | flags & 0x80);
     if name != 0 { let w = keep_wide(w); poke(k + K_NAME, w.at); poke(k + K_NAME + 8, w.count); }
     set_handle(s, out, k)?;
     Ok(0)
 }
+/// NCryptFinalizeKey makes the key, and one with a name stays from then on. Another process may have made one of that name meanwhile.
 pub fn NCryptFinalizeKey<S: Sys>(s: &S, h: u64, flags: u64) -> Answer {
     let r = BCryptFinalizeKeyPair(s, h, flags)?;
-    if r == SUCCESS && peek(h + K_NAME) != 0 { let c = copy_of(s, h); if c != 0 { poke(c + K_NEXT, peek(kept(s, KEYS))); poke(kept(s, KEYS), c); } }
+    if r == SUCCESS && peek(h + K_NAME) != 0 {
+        let how = peek(h + K_MACHINE);
+        poke(h + K_MACHINE, how & 0x20);
+        match save(s, h, how & 0x80 != 0) { Some(true) => {}, Some(false) => return Ok(NTE_EXISTS), None => return Ok(0x80090020) }
+    }
     Ok(nte(r))
 }
-pub fn NCryptOpenKey<S: Sys>(s: &S, h: u64, out: u64, name: u64, _legacy: u64, _flags: u64) -> Answer {
+pub fn NCryptOpenKey<S: Sys>(s: &S, h: u64, out: u64, name: u64, _legacy: u64, flags: u64) -> Answer {
     if !is_provider(h) { return Ok(NTE_INVALID_HANDLE); }
     s.span(out, s.word(out), WRITE)?;
-    let (_, k) = named(s, s.wide(name)?);
+    let k = named(s, s.wide(name)?, flags & 0x20);
     if k == 0 { return Ok(NTE_BAD_KEYSET); }
-    let c = copy_of(s, k);
-    if c == 0 { return Ok(0x80090020); }
-    set_handle(s, out, c)?;
+    set_handle(s, out, k)?;
     Ok(0)
 }
 /// NCryptDeleteKey: the key and its handle.
 pub fn NCryptDeleteKey<S: Sys>(s: &S, h: u64, _flags: u64) -> Answer {
     let Some(k) = key(h) else { return Ok(NTE_INVALID_HANDLE); };
-    if peek(k + K_NAME) != 0 {
-        let (link, old) = named(s, Wide { at: peek(k + K_NAME), count: peek(k + K_NAME + 8) });
-        if old != 0 { poke(link, peek(old + K_NEXT)); drop_key(s, old); }
-    }
+    if peek(k + K_NAME) != 0 && peek(k + K_READY) != 0 { crate::dpapi::drop_secret(s, label(s, Wide { at: peek(k + K_NAME), count: peek(k + K_NAME + 8) }, peek(k + K_MACHINE))); }
     drop_key(s, k);
     Ok(0)
 }

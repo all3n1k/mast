@@ -25,6 +25,10 @@ const ONCE: u64 = 0x300;
 const ROLLBACK: u64 = 0x100;
 const COMMIT: u64 = 0x200;
 const IN_SCRIPT: u64 = 0x400;
+/// Runs as the system and not as the user: here with an administrator's token, as those of a program that `runas` starts.
+const AS_SYSTEM: u64 = 0x800;
+/// Among the bits of the mode, above the 32 that MsiGetMode tells: the action that runs is one of those.
+const SYSTEM: u64 = 1 << 40;
 /// What a step of the script has besides: the step's second number is 1 for a DLL or script that isn't a file yet.
 const BINARY: u64 = 1;
 
@@ -86,7 +90,7 @@ pub fn deferred<S: Sys>(s: &S, x: u64, o: u64) -> Answer {
     let texts = [script::text_at(o, 0), script::text_at(o, 1), script::text_at(o, 2), script::text_at(o, 3)];
     if kind & IN_SCRIPT != 0 && kind & ROLLBACK != 0 { script::undo(x, script::U_CUSTOM, kind & !(IN_SCRIPT | ROLLBACK), binary | 1 << 17, &texts); return Ok(0); }
     if kind & IN_SCRIPT != 0 && kind & COMMIT != 0 { script::at_commit(x, kind & !(IN_SCRIPT | COMMIT), binary | 1 << 18, &texts); return Ok(0); }
-    let mode = if binary >> 16 != 0 { binary & 7 << 16 } else { 1 << 16 };
+    let mode = if binary >> 16 != 0 { binary & 7 << 16 } else { 1 << 16 } | if kind & AS_SYSTEM != 0 { SYSTEM } else { 0 };
     let (key, had) = (ascii(s, b"CustomActionData"), of(s, x, b"CustomActionData"));
     set(x, key, texts[3]);
     let r = execute(s, x, kind, binary & 1, texts[0], texts[1], texts[2], mode);
@@ -130,7 +134,7 @@ fn binary_file<S: Sys>(s: &S, x: u64, name: Wide, ending: &[u8]) -> Wide {
 fn execute<S: Sys>(s: &S, x: u64, kind: u64, binary: u64, name: Wide, what: Wide, words: Wide, mode: u64) -> Answer {
     let base = kind & 7;
     let old = peek(x + X_MODE);
-    poke(x + X_MODE, (old & !(7 << 16)) | mode);
+    poke(x + X_MODE, (old & !(7 << 16 | SYSTEM)) | mode);
     let r = match base {
         1 => {
             let path = if binary != 0 { binary_file(s, x, what, b".tmp") } else { what };
@@ -145,7 +149,7 @@ fn execute<S: Sys>(s: &S, x: u64, kind: u64, binary: u64, name: Wide, what: Wide
             if whole != 34 { b.unit(34); b.wide(path); b.unit(34); if words.count != 0 { b.unit(32); } }
             b.wide(words);
             let line = b.done();
-            match start(s, line, if whole == 34 { path } else { NOTHING }, false, 0) {
+            match start_as(s, line, if whole == 34 { path } else { NOTHING }, false, 0, peek(x + X_MODE) & SYSTEM != 0) {
                 None => outcome(s, x, kind, name, FAILURE, 1721, path, words),
                 Some(p) => {
                     let code = if kind & NO_WAIT != 0 { 0 } else { wait(s, x, p, 0, 0)? };
@@ -167,7 +171,7 @@ fn execute<S: Sys>(s: &S, x: u64, kind: u64, binary: u64, name: Wide, what: Wide
         // JScript, and installations inside of this one.
         _ => { log(s, x, b"This kind of custom action isn't there: ", name)?; outcome(s, x, kind, name, FAILURE, 0, NOTHING, NOTHING) }
     };
-    poke(x + X_MODE, (peek(x + X_MODE) & !(7 << 16)) | (old & 7 << 16));
+    poke(x + X_MODE, (peek(x + X_MODE) & !(7 << 16 | SYSTEM)) | (old & (7 << 16 | SYSTEM)));
     r
 }
 /// A script's text: UTF-16 with its mark, or of the code page.
@@ -181,11 +185,16 @@ fn script_text<S: Sys>(s: &S, path: Wide) -> Wide {
 // Processes.
 
 /// Starts a program: its handle.
-pub fn start<S: Sys>(s: &S, line: Wide, folder: Wide, inherit: bool, flags: u64) -> Option<u64> {
+pub fn start<S: Sys>(s: &S, line: Wide, folder: Wide, inherit: bool, flags: u64) -> Option<u64> { start_as(s, line, folder, inherit, flags, false) }
+/// The same, with an administrator's token if `raised`.
+fn start_as<S: Sys>(s: &S, line: Wide, folder: Wide, inherit: bool, flags: u64, raised: bool) -> Option<u64> {
+    let token = if raised { crate::token::raised(s) } else { 0 };
+    if token != 0 { poke(token + object::COUNT, 1); }
     let old = s.t(PLAIN_FILES);
     s.set_t(PLAIN_FILES, 1);
-    let r = child::create(s, &Start { image: NOTHING, line, environment: NOTHING, folder, flags, startup: 0, inherit, token: 0 });
+    let r = child::create(s, &Start { image: NOTHING, line, environment: NOTHING, folder, flags, startup: 0, inherit, token });
     s.set_t(PLAIN_FILES, old);
+    if token != 0 { object::release(s, token); }
     match r { Ok(p) => { object::close(s, p.thread); Some(p.process) } Err(_) => None }
 }
 /// Waits for a program's end, and answers what it asks through its pipes, if it has them. The windows live on meanwhile.
@@ -233,7 +242,7 @@ fn library<S: Sys>(s: &S, x: u64, path: Wide, function: Wide) -> Answer {
     b.unit(32);
     b.wide(path);
     let line = b.done();
-    let p = start(s, line, NOTHING, true, 0);
+    let p = start_as(s, line, NOTHING, true, 0, peek(x + X_MODE) & SYSTEM != 0);
     object::close(s, asks.1);
     object::close(s, answers.0);
     let code = match p { Some(p) => { let code = wait(s, x, p, asks.0, answers.1)?; object::close(s, p); code } None => FAILURE };

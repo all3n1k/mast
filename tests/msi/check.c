@@ -108,7 +108,26 @@ static void session(void) {
     MsiRecordSetInteger(r, 2, 7);
     MsiFormatRecordA(p, r, b, &size);
     printf("  %s\n", b);
-    printf("  costs %u %u %u\n", MsiDoActionA(p, "CostInitialize"), MsiDoActionA(p, "FileCost"), MsiDoActionA(p, "CostFinalize"));
+    // A feature's attributes can be changed between the two, and it follows its parent then.
+    DWORD bits = 99, early = MsiSetFeatureAttributesA(p, "Extra", INSTALLFEATUREATTRIBUTE_FOLLOWPARENT);
+    printf("  costs %u %u", MsiDoActionA(p, "CostInitialize"), MsiDoActionA(p, "FileCost"));
+    MsiGetFeatureInfoA(p, "Extra", &bits, 0, 0, 0, 0);
+    printf(", attributes %lu: %lu %u %u", bits, early, MsiSetFeatureAttributesA(p, "Extra", INSTALLFEATUREATTRIBUTE_FOLLOWPARENT), MsiSetFeatureAttributesA(p, "Nothing", 4));
+    MsiGetFeatureInfoA(p, "Extra", &bits, 0, 0, 0, 0);
+    printf(" %lu, costs %u", bits, MsiDoActionA(p, "CostFinalize"));
+    printf(" and %u\n", MsiSetFeatureAttributesA(p, "Extra", 1));
+    const char *parts[] = { "c_extra", "c_main", "c_nothing", "", 0 };
+    for (int i = 0; parts[i]; i++) {
+        char drive[8] = "?";
+        DWORD room = 2;
+        int cost = 5, meanwhile = 5;
+        UINT small = MsiEnumComponentCostsA(p, parts[i], 0, INSTALLSTATE_LOCAL, drive, &room, &cost, &meanwhile);
+        room = sizeof drive;
+        UINT e = MsiEnumComponentCostsA(p, parts[i], 0, INSTALLSTATE_LOCAL, drive, &room, &cost, &meanwhile);
+        printf("  '%s' takes %u %u: %s %d %s", parts[i], small, e, drive, cost, meanwhile ? "and more meanwhile" : "");
+        room = sizeof drive;
+        printf(", then %u\n", MsiEnumComponentCostsA(p, parts[i], 1, INSTALLSTATE_LOCAL, drive, &room, &cost, &meanwhile));
+    }
     size = sizeof b;
     MsiGetTargetPathA(p, "SUB", b, &size);
     printf("  %s\n", without(b));

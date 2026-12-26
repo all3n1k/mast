@@ -362,6 +362,137 @@ QUICK free
     ret
 9:  mov rcx, r8
 
+// realloc(ptr, size): the same as malloc for NULL, and as free for a size of 0. Each QUICK function is a piece of its own,
+// so the macros of malloc and free are used here again. rcx and rdx are as they came when the runtime has to do it.
+QUICK realloc
+    test rcx, rcx
+    jnz 1f
+    mov r8, rdx
+    mov rcx, gs:[0x60]
+    mov rcx, [rcx + 0x30]
+    TAKE_BLOCK
+    mov rax, r10
+    ret
+8:
+9:  xor ecx, ecx
+    jmp 7f
+
+1:  mov r8, rcx
+    mov rcx, gs:[0x60]
+    mov rcx, [rcx + 0x30]
+    test rdx, rdx
+    jnz 1f
+    GIVE_BLOCK
+    xor eax, eax
+    ret
+
+1:  mov r9, [rcx + 0xF08]
+    test r9, r9
+    jz 9f
+    test r8b, 15
+    jnz 9f
+    add r9, gs:[0x30]
+    cmp [r9], rcx
+    jne 9f
+    mov r10, [r8 - 16]
+    cmp r10, 1024
+    ja 9f
+    mov r11, [rcx + 0xF00]
+    xor r11, r8
+    lea rax, [r10 + r10 + 1]
+    xor rax, r11
+    cmp [r8 - 8], rax
+    jne 9f
+    cmp rdx, 1024
+    ja 9f
+
+    // As heap::resize: only a size of the same class stays where it is, and its header says the new size.
+    CLASS r10
+    mov ecx, eax
+    CLASS rdx
+    cmp eax, ecx
+    jne 2f
+    mov [r8 - 16], rdx
+    lea rax, [rdx + rdx + 1]
+    xor rax, r11
+    mov [r8 - 8], rax
+    mov rax, r8
+    ret
+
+    // Another class: nothing changes until both lists are known to do it. r8 old block, r9 stock, r10 old size,
+    // r11 cookie ^ old block, ecx old class, eax new class.
+2:  cmp byte ptr [r9 + rcx + 520], 32
+    jae 9f
+    movq xmm1, r10
+    movq xmm2, rcx
+    mov r10, [r9 + rax * 8 + 8]
+    test r10, r10
+    jz 9f
+    test r10b, 15
+    jnz 9f
+    cmp r10, r8
+    je 9f
+    xor r11, r8
+    xor r11, r10
+    mov rcx, [r10 - 16]
+    xor rcx, r11
+    not rcx
+    cmp [r10 - 8], rcx
+    jne 9f
+    mov rcx, [r10 - 16]
+    shr rcx, 56
+    cmp rcx, rax
+    jne 9f
+
+    mov rcx, [r10 - 16]
+    shl rcx, 8
+    shr rcx, 8
+    mov [r9 + rax * 8 + 8], rcx
+    sub byte ptr [r9 + rax + 520], 1
+    mov [r10 - 16], rdx
+    lea rax, [rdx + rdx + 1]
+    xor rax, r11
+    mov [r10 - 8], rax
+
+    // The bytes that both have, and no more.
+    movq rax, xmm1
+    cmp rax, rdx
+    cmova rax, rdx
+    xor ecx, ecx
+3:  mov rdx, rax
+    sub rdx, rcx
+    cmp rdx, 16
+    jb 4f
+    movdqu xmm0, [r8 + rcx]
+    movdqu [r10 + rcx], xmm0
+    add rcx, 16
+    jmp 3b
+4:  test rdx, rdx
+    jz 6f
+5:  movzx eax, byte ptr [r8 + rcx]
+    mov [r10 + rcx], al
+    add rcx, 1
+    sub rdx, 1
+    jnz 5b
+
+6:  movq rax, xmm2
+    add byte ptr [r9 + rax + 520], 1
+    mov rcx, [r9 + rax * 8 + 8]
+    mov [r9 + rax * 8 + 8], r8
+    shl rax, 56
+    or rcx, rax
+    mov [r8 - 16], rcx
+    xor r11, r10
+    xor r11, r8
+    xor rcx, r11
+    not rcx
+    mov [r8 - 8], rcx
+    mov rax, r10
+    ret
+
+9:  mov rcx, r8
+7:
+
 QUICK RtlEnterCriticalSection
     mov edx, gs:[0x48]
     cmp [rcx + 16], rdx
@@ -628,10 +759,35 @@ QUICK strncmp
 2:  sbb eax, eax
     or eax, 1
     ret
-// From some size on the Mac's own functions are worth the lock.
+// The functions for memory are the program's own code at every length: the Mac's are no faster than 64 bytes at a time from
+// some length on, but they need the runtime's lock, which threads that copy at once would wait for.
 QUICK memcmp
-    cmp r8, 128
-    ja 9f
+    cmp r8, 64
+    jb 1f
+6:  movdqu xmm0, [rcx]
+    movdqu xmm1, [rcx + 16]
+    movdqu xmm2, [rdx]
+    movdqu xmm3, [rdx + 16]
+    pcmpeqb xmm0, xmm2
+    pcmpeqb xmm1, xmm3
+    pand xmm0, xmm1
+    movdqu xmm1, [rcx + 32]
+    movdqu xmm2, [rcx + 48]
+    movdqu xmm3, [rdx + 32]
+    movdqu xmm4, [rdx + 48]
+    pcmpeqb xmm1, xmm3
+    pcmpeqb xmm2, xmm4
+    pand xmm0, xmm1
+    pand xmm0, xmm2
+    pmovmskb eax, xmm0
+    cmp eax, 0xFFFF
+    // It is one of these 64.
+    jne 1f
+    add rcx, 64
+    add rdx, 64
+    sub r8, 64
+    cmp r8, 64
+    jae 6b
 1:  cmp r8, 8
     jb 2f
     mov rax, [rcx]
@@ -663,14 +819,11 @@ QUICK memcmp
 5:  sbb eax, eax
     or eax, 1
     ret
-9:
-// The end is read before anything is written, and each part before it is, so that the places may overlap as long as the
-// target doesn't begin within the source.
-.irp name, memcpy, memmove
-QUICK \name
+// r8 bytes from rdx to rcx, with rax as it is. The places may overlap. One end is read before anything is written, and each part
+// before it is; where the target begins within the source, it goes from the end to the beginning.
+.macro COPY
     cmp r8, 32
     ja 3f
-    mov rax, rcx
     cmp r8, 16
     jae 2f
     cmp r8, 8
@@ -704,16 +857,28 @@ QUICK \name
     movdqu [rcx], xmm0
     movdqu [rcx + r8 - 16], xmm1
     ret
-3:  cmp r8, 512
-    ja 9f
-    mov rax, rcx
-    sub rax, rdx
-    cmp rax, r8
-    jb 9f
-    mov rax, rcx
+3:  mov r9, rcx
+    sub r9, rdx
+    cmp r9, r8
+    jb 7f
     movdqu xmm4, [rdx + r8 - 32]
     movdqu xmm5, [rdx + r8 - 16]
     lea r9, [rcx + r8 - 32]
+    cmp r8, 128
+    jb 4f
+    lea r10, [rcx + r8 - 96]
+6:  movdqu xmm0, [rdx]
+    movdqu xmm1, [rdx + 16]
+    movdqu xmm2, [rdx + 32]
+    movdqu xmm3, [rdx + 48]
+    movdqu [rcx], xmm0
+    movdqu [rcx + 16], xmm1
+    movdqu [rcx + 32], xmm2
+    movdqu [rcx + 48], xmm3
+    add rdx, 64
+    add rcx, 64
+    cmp rcx, r10
+    jb 6b
 4:  movdqu xmm0, [rdx]
     movdqu xmm1, [rdx + 16]
     movdqu [rcx], xmm0
@@ -725,11 +890,54 @@ QUICK \name
     movdqu [r9], xmm4
     movdqu [r9 + 16], xmm5
     ret
+7:  movdqu xmm4, [rdx]
+    movdqu xmm5, [rdx + 16]
+    cmp r8, 96
+    jbe 4f
+6:  movdqu xmm0, [rdx + r8 - 16]
+    movdqu xmm1, [rdx + r8 - 32]
+    movdqu xmm2, [rdx + r8 - 48]
+    movdqu xmm3, [rdx + r8 - 64]
+    movdqu [rcx + r8 - 16], xmm0
+    movdqu [rcx + r8 - 32], xmm1
+    movdqu [rcx + r8 - 48], xmm2
+    movdqu [rcx + r8 - 64], xmm3
+    sub r8, 64
+    cmp r8, 96
+    ja 6b
+4:  movdqu xmm0, [rdx + r8 - 16]
+    movdqu xmm1, [rdx + r8 - 32]
+    movdqu [rcx + r8 - 16], xmm0
+    movdqu [rcx + r8 - 32], xmm1
+    sub r8, 32
+    cmp r8, 32
+    ja 4b
+    movdqu [rcx], xmm4
+    movdqu [rcx + 16], xmm5
+    ret
+.endm
+.irp name, memcpy, memmove, RtlMoveMemory, RtlCopyMemory
+QUICK \name
+    mov rax, rcx
+    COPY
+.endr
+// With the target's size in rdx. What isn't right is the runtime's to say.
+.irp name, memcpy_s, memmove_s
+QUICK \name
+    cmp rdx, r9
+    jb 9f
+    test rcx, rcx
+    jz 9f
+    test r8, r8
+    jz 9f
+    mov rdx, r8
+    mov r8, r9
+    xor eax, eax
+    COPY
 9:
 .endr
-QUICK memset
-    cmp r8, 512
-    ja 9f
+// r8 bytes of dl's value from rcx on, which is the result.
+.macro FILL
     movzx eax, dl
     mov r9, 0x0101010101010101
     imul r9, rax
@@ -757,13 +965,34 @@ QUICK memset
 2:  movq xmm0, r9
     punpcklqdq xmm0, xmm0
     lea r9, [rcx + r8 - 16]
+    cmp r8, 96
+    jb 3f
+    lea r10, [rcx + r8 - 80]
+6:  movdqu [rcx], xmm0
+    movdqu [rcx + 16], xmm0
+    movdqu [rcx + 32], xmm0
+    movdqu [rcx + 48], xmm0
+    add rcx, 64
+    cmp rcx, r10
+    jb 6b
 3:  movdqu [rcx], xmm0
     add rcx, 16
     cmp rcx, r9
     jb 3b
     movdqu [r9], xmm0
     ret
-9:
+.endm
+QUICK memset
+    FILL
+QUICK RtlFillMemory
+    mov r9, rdx
+    mov edx, r8d
+    mov r8, r9
+    FILL
+QUICK RtlZeroMemory
+    mov r8, rdx
+    xor edx, edx
+    FILL
 .irp name, strchr, wcschr
 QUICK \name
     .ifc \name, strchr

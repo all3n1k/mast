@@ -80,12 +80,13 @@ fn whole<S: Sys>(s: &S, h: u64, file: u64) -> Result<Option<(u64, u64)>, Fault> 
     guest_free(s, through);
     Ok(Some((to, n)))
 }
-/// FDIIsCabinet: whether an open file is one, and what is in its header.
+/// FDIIsCabinet: whether a cabinet begins where an open file stands, and what is in its header. The setups that WiX makes have theirs
+/// at the end of a DLL and look for it so, place by place.
 pub fn FDIIsCabinet<S: Sys>(s: &S, h: u64, file: u64, info: u64) -> Answer {
     let head = guest_alloc(s, 40);
-    s.call(function(s, h, SEEK)?, &[file, 0, 0])?;
+    let from = s.call(function(s, h, SEEK)?, &[file, 0, 1])? & 0xFFFFFFFF;
     let n = s.call(function(s, h, READ_IT)?, &[file, head, 36])? & 0xFFFFFFFF;
-    s.call(function(s, h, SEEK)?, &[file, 0, 0])?;
+    s.call(function(s, h, SEEK)?, &[file, from, 0])?;
     let good = n == 36 && s.r32(head)? == 0x4643534D && s.r8(head + 25)? == 1;
     if good && info != 0 {
         // FDICABINETINFO: the size, the folders, the files, the set, the number in it, and which of its parts there are.

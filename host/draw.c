@@ -17,11 +17,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <os/lock.h>
 #include "print.h"
 #include "build/readers/readers.h"
 
 enum { G_FILL = 1, G_BLIT, G_LINE, G_SHAPE, G_FONT_NEW, G_FONT_METRICS, G_TEXT_EXTENT, G_TEXT, G_CONVERT, G_FONT_FREE, G_FONT_NAME, G_DECODE, G_OUTLINE = 13, G_FONT_FILE, G_FONT_FILES, G_FONT_ROOT,
-    G_PATH, G_PATH_MAKE, G_PATH_ROWS, G_ARC, G_TEXT_PATH, G_BLIT_MAPPED, G_FONT_ADD, G_FONT_REMOVE, G_FAMILIES, G_FACES, G_FONT_OUTLINE, G_FONT_DATA, G_KERNING };
+    G_PATH, G_PATH_MAKE, G_PATH_ROWS, G_ARC, G_TEXT_PATH, G_BLIT_MAPPED, G_FONT_ADD, G_FONT_REMOVE, G_FAMILIES, G_FACES, G_FONT_OUTLINE, G_FONT_DATA, G_KERNING, G_GLYPHS };
 
 // Where drawing goes: 32-bit pixels (B, G, R, then a byte GDI leaves 0), clipped to rectangles of device
 // coordinates, each left, top, right and bottom.
@@ -834,9 +835,53 @@ static int64_t width_of(Font *ft, const UniChar *c, int n) {
     if (n == 1) ft->widths[c[0]] = (int16_t)w;
     return w;
 }
+// Numbers from the top down, as glyphs of their own, for characters that a font lacks and that another of the Mac's has. A program
+// that asks for glyphs without asking which are lacking draws them all, and the Mac's font may have fewer than the one of
+// Windows' that it stands for: Selawik for Segoe UI has no Cyrillic. They are the same for every font, and never go.
+static os_unfair_lock lent_lock = OS_UNFAIR_LOCK_INIT;
+static UniChar lent[16384];
+static uint16_t lent_number[65536];
+static unsigned lent_count;
+static CGGlyph lend(Font *ft, UniChar c) {
+    CGGlyph g[2];
+    if (c < 32 || (c >= 0xD800 && c < 0xE000) || c >= 0xFFFE) return 0;
+    CTFontRef f = glyph_of(ft, &c, 1, g);
+    CFStringRef name = CTFontCopyPostScriptName(f);
+    int none = !g[0] || CFEqual(f, ft->font) || (name && CFStringFind(name, CFSTR("LastResort"), 0).length);
+    if (name) CFRelease(name);
+    CFRelease(f);
+    if (none) return 0;
+    os_unfair_lock_lock(&lent_lock);
+    if (!lent_number[c] && lent_count < sizeof lent / sizeof *lent) { lent[lent_count] = c; lent_number[c] = (uint16_t)(0xFFFE - lent_count++); }
+    CGGlyph number = lent_number[c];
+    os_unfair_lock_unlock(&lent_lock);
+    return number >= CTFontGetGlyphCount(ft->font) ? number : 0;
+}
+// The character of such a number, or 0.
+static UniChar lent_of(Font *ft, CGGlyph g) {
+    if (g < CTFontGetGlyphCount(ft->font) || g > 0xFFFE) return 0;
+    os_unfair_lock_lock(&lent_lock);
+    UniChar c = 0xFFFEu - g < lent_count ? lent[0xFFFE - g] : 0;
+    os_unfair_lock_unlock(&lent_lock);
+    return c;
+}
+// A text's units are characters, or the font's own glyphs where the lowest bit of the font's address says so.
+static Font *font_of(uint64_t f) { return (Font *)(f & ~1ull); }
+static int has_glyphs(uint64_t f) { return (int)(f & 1); }
 // The width of text, and into `positions` if it isn't 0 where each unit ends.
-static int64_t extent(Font *ft, const UniChar *text, uint64_t count, int64_t *positions) {
+static int64_t extent(uint64_t font, const UniChar *text, uint64_t count, int64_t *positions) {
+    Font *ft = font_of(font);
     int64_t x = 0;
+    if (has_glyphs(font)) {
+        CGSize steps[64];
+        for (uint64_t i = 0; i < count; i++) {
+            if (i % 64 == 0) CTFontGetAdvancesForGlyphs(ft->font, kCTFontOrientationHorizontal, text + i, steps, (CFIndex)(count - i < 64 ? count - i : 64));
+            UniChar c = lent_of(ft, text[i]);
+            x += c ? width_of(ft, &c, 1) : (int64_t)lround(steps[i % 64].width);
+            if (positions) positions[i] = x;
+        }
+        return x;
+    }
     for (uint64_t i = 0; i < count; i++) {
         int n = (text[i] >= 0xD800 && text[i] < 0xDC00 && i + 1 < count) ? 2 : 1;
         x += width_of(ft, text + i, n);
@@ -863,7 +908,7 @@ typedef struct {
 // Where each unit of the text ends, in memory of malloc's, and the whole width.
 static int64_t *ends_of(Text *tx, int64_t *total) {
     int64_t *ends = malloc(sizeof(int64_t) * (tx->count + 1));
-    *total = extent((Font *)tx->font, (const UniChar *)tx->text, tx->count, ends);
+    *total = extent(tx->font, (const UniChar *)tx->text, tx->count, ends);
     if (tx->advances) {
         int32_t *dx = (int32_t *)tx->advances;
         int64_t x = 0;
@@ -871,6 +916,24 @@ static int64_t *ends_of(Text *tx, int64_t *total) {
         *total = x;
     }
     return ends;
+}
+// What draws a text's unit `i`: the font, or NULL where there is nothing to draw, its glyph, and how many units it takes.
+static CTFontRef drawn(Text *tx, uint64_t i, int *n, CGGlyph *g) {
+    Font *ft = font_of(tx->font);
+    const UniChar *s = (const UniChar *)tx->text + i;
+    *n = 1;
+    UniChar other = 0;
+    if (has_glyphs(tx->font)) {
+        g[0] = s[0];
+        if (s[0] < CTFontGetGlyphCount(ft->font)) return (CTFontRef)CFRetain(ft->font);
+        if (!(other = lent_of(ft, s[0]))) return NULL;
+        s = &other;
+    } else if (s[0] >= 0xD800 && s[0] < 0xDC00 && i + 1 < tx->count) *n = 2;
+    if (s[0] < 32 || s[0] == 0x7F) return NULL;
+    CTFontRef f = glyph_of(ft, s, *n, g);
+    if (g[0]) return f;
+    CFRelease(f);
+    return NULL;
 }
 static CGAffineTransform text_matrix(Text *tx) {
     if (!tx->matrix) return CGAffineTransformMakeTranslation(tx->x, tx->y);
@@ -881,20 +944,19 @@ static void add_box(CGMutablePathRef path, const CGAffineTransform *m, CGFloat l
 // The outlines of text as a path. The middle of a pixel is a whole number there, and its edge in a font's outline.
 static Points text_path(Text *tx) {
     Points out = { 0 };
-    Font *ft = (Font *)tx->font;
+    Font *ft = font_of(tx->font);
     if (!ft) return out;
-    const UniChar *s = (const UniChar *)tx->text;
     int64_t total, *ends = ends_of(tx, &total);
     CGAffineTransform m = CGAffineTransformConcat(text_matrix(tx), CGAffineTransformMakeTranslation(-0.5, -0.5));
     CGMutablePathRef all = CGPathCreateMutable();
     if (tx->opaque) add_box(all, &m, 0, 0, total, ft->height);
     for (uint64_t i = 0; i < tx->count; i++) {
-        int n = (s[i] >= 0xD800 && s[i] < 0xDC00 && i + 1 < tx->count) ? 2 : 1;
+        int n;
         CGGlyph g[2];
-        if (s[i] >= 32 && s[i] != 0x7F) {
-            CTFontRef f = glyph_of(ft, s + i, n, g);
+        CTFontRef f = drawn(tx, i, &n, g);
+        if (f) {
             CGAffineTransform up = CGAffineTransformConcat(CGAffineTransformMake(1, 0, 0, -1, i ? ends[i - 1] : 0, ft->ascent), m);
-            CGPathRef one = g[0] ? CTFontCreatePathForGlyph(f, g[0], &up) : NULL;
+            CGPathRef one = CTFontCreatePathForGlyph(f, g[0], &up);
             if (one) { CGPathAddPath(all, NULL, one); CGPathRelease(one); }
             CFRelease(f);
         }
@@ -908,8 +970,7 @@ static Points text_path(Text *tx) {
     return out;
 }
 static void draw_turned(Target *t, Text *tx) {
-    Font *ft = (Font *)tx->font;
-    const UniChar *s = (const UniChar *)tx->text;
+    Font *ft = font_of(tx->font);
     int64_t total, *ends = ends_of(tx, &total);
     CGAffineTransform m = text_matrix(tx);
     if (tx->opaque) {
@@ -930,12 +991,12 @@ static void draw_turned(Target *t, Text *tx) {
         CGContextSetTextMatrix(c, CGAffineTransformMakeScale(1, -1));
         set_color(c, tx->color);
         for (uint64_t i = 0; i < tx->count; i++) {
-            int n = (s[i] >= 0xD800 && s[i] < 0xDC00 && i + 1 < tx->count) ? 2 : 1;
+            int n;
             CGGlyph g[2];
-            if (s[i] >= 32 && s[i] != 0x7F) {
-                CTFontRef f = glyph_of(ft, s + i, n, g);
+            CTFontRef f = drawn(tx, i, &n, g);
+            if (f) {
                 CGPoint p = CGPointMake(i ? ends[i - 1] : 0, -ft->ascent);
-                if (g[0]) CTFontDrawGlyphs(f, g, &p, 1, c);
+                CTFontDrawGlyphs(f, g, &p, 1, c);
                 CFRelease(f);
             }
             i += n - 1;
@@ -948,10 +1009,9 @@ static void draw_turned(Target *t, Text *tx) {
 }
 
 static void draw_text(Target *tg, Text *tx) {
-    Font *ft = (Font *)tx->font;
+    Font *ft = font_of(tx->font);
     if (!ft) return;
     if (tx->matrix) { draw_turned(tg, tx); return; }
-    const UniChar *s = (const UniChar *)tx->text;
     int64_t total, *ends = ends_of(tx, &total);
     if (tx->flags & 2) {
         Brush b = { 0, tx->background };
@@ -986,13 +1046,13 @@ static void draw_text(Target *tg, Text *tx) {
         int64_t baseline = tx->y + ft->ascent;
         int64_t x = tx->x;
         for (uint64_t i = 0; i < tx->count; i++) {
-            int n = (s[i] >= 0xD800 && s[i] < 0xDC00 && i + 1 < tx->count) ? 2 : 1;
+            int n;
             CGGlyph g[2];
-            if (s[i] >= 32 && s[i] != 0x7F) {
-                CTFontRef f = glyph_of(ft, s + i, n, g);
+            CTFontRef f = drawn(tx, i, &n, g);
+            if (f) {
                 // Glyphs' positions are in text space, which the text matrix flips back upright: y goes up there.
                 CGPoint p = CGPointMake(x, -baseline);
-                if (g[0]) CTFontDrawGlyphs(f, g, &p, 1, c);
+                CTFontDrawGlyphs(f, g, &p, 1, c);
                 CFRelease(f);
             }
             x = tx->x + ends[i + n - 1];
@@ -1201,12 +1261,16 @@ uint64_t mast_gdi(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
     }
     case G_BLIT: blit((Target *)a, (Blit *)b); return 1;
     case G_OUTLINE: {
-        // a: the font; b: a UTF-16 unit; c: room for d 64-bit numbers. How many the outline takes; 0 if too many.
+        // a: the font; b: a UTF-16 unit, or 0x10000 and a glyph; c: room for d 64-bit numbers. How many the outline takes; 0 if too many.
         Font *ft = (Font *)a;
         if (!ft) return 0;
         UniChar ch = (UniChar)b;
         CGGlyph g[2];
-        CTFontRef f = glyph_of(ft, &ch, 1, g);
+        int own = (b & 0x10000) != 0;
+        UniChar other = own ? lent_of(ft, ch) : 0;
+        if (other) { own = 0; ch = other; }
+        CTFontRef f = own ? (CTFontRef)CFRetain(ft->font) : glyph_of(ft, &ch, 1, g);
+        if (own) g[0] = ch < CTFontGetGlyphCount(f) ? ch : 0;
         CGPathRef path = g[0] ? CTFontCreatePathForGlyph(f, g[0], NULL) : NULL;
         CFRelease(f);
         if (!path) return 0;
@@ -1298,12 +1362,19 @@ uint64_t mast_gdi(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
         return (uint64_t)len;
     }
     case G_TEXT_EXTENT: {
-        // a: the font; b: UTF-16, c: its length; d: where each unit ends, or 0. The width.
-        Font *ft = (Font *)a;
-        if (!ft) return 0;
-        return (uint64_t)extent(ft, (const UniChar *)b, c, (int64_t *)d);
+        // a: the font; b: UTF-16 or glyphs, c: its length; d: where each unit ends, or 0. The width.
+        if (!font_of(a)) return 0;
+        return (uint64_t)extent(a, (const UniChar *)b, c, (int64_t *)d);
     }
     case G_TEXT: draw_text((Target *)a, (Text *)b); return 1;
+    case G_GLYPHS: {
+        // a: the font; b: UTF-16, c: its length; d: gets the font's glyph of each unit, as its table `cmap` has them, or 0;
+        // e: whether one that it lacks gets a number to be drawn by, see `lend`.
+        if (!a) return 0;
+        CTFontGetGlyphsForCharacters(((Font *)a)->font, (const UniChar *)b, (CGGlyph *)d, (CFIndex)c);
+        for (uint64_t i = 0; e && i < c; i++) if (!((CGGlyph *)d)[i]) ((CGGlyph *)d)[i] = lend((Font *)a, ((const UniChar *)b)[i]);
+        return 1;
+    }
     // Where the font file of a name is, from the root of the Mac's volume, or 0; the text stays.
     case G_FONT_FILE: {
         know_font_paths();

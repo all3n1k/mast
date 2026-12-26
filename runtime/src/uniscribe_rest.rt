@@ -222,8 +222,7 @@ pub fn ScriptApplyDigitSubstitution<S: Sys>(s: &S, _way: u64, control: u64, stat
 
 // The font.
 
-/// ScriptGetCMap: S_FALSE where the font lacks one of the characters, whose glyph is 0. Partial: gdi32's glyphs are the characters
-/// themselves, so none is lacking yet.
+/// ScriptGetCMap: S_FALSE where the font lacks one of the characters, whose glyph is 0.
 pub fn ScriptGetCMap<S: Sys>(s: &S, dc: u64, _cache: u64, text: u64, count: u64, _flags: u64, to: u64) -> Answer {
     if text == 0 || to == 0 { return Ok(E_INVALIDARG); }
     if dc == 0 { return Ok(E_PENDING); }

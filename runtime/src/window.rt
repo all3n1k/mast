@@ -259,7 +259,9 @@ pub const B_DESKTOP: u64 = 9;
 pub const B_MESSAGE: u64 = 10;
 pub const B_MENU: u64 = 11;
 /// With comctl32's from 12 on, see `common`, and the rich edit controls' from 32 on, see `rich`.
-pub const B_COUNT: u64 = 36;
+pub const B_COUNT: u64 = 37;
+/// shell32's network address control, see `netaddress`. The numbers before it are those of `common` and `rich`.
+pub const B_NETADDRESS: u64 = 36;
 
 // Messages.
 pub const WM_CREATE: u64 = 0x01;
@@ -905,6 +907,7 @@ fn proc_unicode<S: Sys>(s: &S, proc: u64, otherwise: bool) -> bool {
     while p != 0 { if peek(p + 8) == proc { return peek(p + 16) != 0; } p = peek(p); }
     otherwise
 }
+pub fn builtin_registered<S: Sys>(s: &S, kind: u64) -> bool { let procs = s.p(BUILTIN_PROCS); procs != 0 && peek(procs + 8 * kind) != 0 }
 /// Which of Mast's own procedures an address is, by its B_ number, or 0.
 pub fn builtin_proc<S: Sys>(s: &S, proc: u64) -> u64 {
     let procs = s.p(BUILTIN_PROCS);

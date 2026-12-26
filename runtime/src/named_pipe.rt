@@ -200,6 +200,8 @@ pub fn information<S: Sys>(s: &S, o: u64, class: u64, to: u64) -> Result<u64, u6
     poke32(to + 36, if server { 1 } else { 0 });
     Ok(40)
 }
+/// Whether the pipe of an object was opened or made with FILE_FLAG_OVERLAPPED.
+pub fn is_overlapped(o: u64) -> bool { peek(o + P_STATE) & OVERLAPPED != 0 }
 fn is_pipe(o: u64) -> bool { peek(o + DEVICE) == PIPE_DEVICE }
 fn new_pipe(fd: u64, state: u64, readable: bool, writable: bool) -> u64 {
     let o = object::new(FILE);

@@ -4,19 +4,34 @@
 #
 # tests/arm/run.sh: ARM64 programs. program.c is about what only they meet; the C++ of tests/cxx is built once more for
 # them, with every Visual C++ runtime that Mast has, and gcc.cpp has exceptions as Clang makes them for MinGW.
-# ARM_TOOLS names the bin folder of an llvm-mingw, whose clang makes ARM64 programs. Without it nothing is tested.
+# ARM_TOOLS names the bin folder of an llvm-mingw, whose clang makes ARM64 programs. Without it only the refusal of ARM64EC files is tested.
 # MAST names the command to test, OUT the folder to work in, ONLY the tests to run. The exit code is the number that failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 tools=${ARM_TOOLS:-$PWD/build/lab/arm/llvm/bin}
 mast=${MAST:-$PWD/build/mast.framework/Helpers/mast}
 out=${OUT:-$PWD/build/tests/arm}
-[ -x "$tools/aarch64-w64-mingw32-clang" ] || { echo "skipped: no compiler for ARM64 in $tools"; exit 0; }
-rm -rf "${out:?}/program" "${out:?}/lib" && mkdir -p "$out/program" "$out/lib"
 export MAST_CONTAINERS="$out/containers" MAST_TRANSLATIONS="$out/translations" MAST_CACHES="$out/caches"
 export MAST_AUDIO=null MAST_CHOICES=none MAST_LOGS=none MAST_ALERT_LOG="$out/alerts" MAST_ALERT_ANSWER=no
 failed=0
+# Files of x86-64 with ARM64 code of their own, ARM64EC, are named as what they are. No compiler for them is needed.
+mixed() {
+    local at=$out/mixed; rm -rf "$at"; mkdir -p "$at"
+    x86_64-w64-mingw32-gcc -O1 -Wall tests/arm/mixed.c -o "$at/built.exe" && x86_64-w64-mingw32-gcc -O1 -Wall -shared tests/arm/mixed.c -o "$at/built.dll" || return 1
+    for kind in exe dll; do python3 tests/arm/mixed.py "$at/built.$kind" "$at/plain.$kind" 0 && python3 tests/arm/mixed.py "$at/built.$kind" "$at/mixed.$kind" 0x140001000 || return 1; done
+    local said code=0
+    [[ $(timeout 60 "$mast" run "$at/plain.exe" 2>&1) == *"it ran 77"* ]] || { echo "a program with a load configuration doesn't run"; return 1; }
+    said=$(timeout 60 "$mast" run "$at/mixed.exe" 2>&1) || code=$?
+    [[ $code != 0 && $said == *"ARM64EC"* && $said != *"it ran"* ]] || { echo "an ARM64EC program: $code, $said"; return 1; }
+    [[ $(timeout 60 "$mast" run "$at/plain.exe" plain.dll 2>&1) == *"loaded 1"* ]] || { echo "a DLL with a load configuration doesn't load"; return 1; }
+    said=$(timeout 60 "$mast" run "$at/plain.exe" mixed.dll 2>&1)
+    [[ $said == *"ARM64EC"* && $said == *"loaded 0, error 193"* ]] || { echo "an ARM64EC DLL: $said"; return 1; }
+    echo "ARM64EC files are refused by name"
+}
 wanted() { [ -z "${ONLY:-}" ] || case " $ONLY " in *" $1 "*) ;; *) return 1 ;; esac; }
+if wanted mixed; then mixed || { echo "FAILED: mixed"; failed=$((failed + 1)); }; fi
+[ -x "$tools/aarch64-w64-mingw32-clang" ] || { echo "skipped: no compiler for ARM64 in $tools"; exit $failed; }
+rm -rf "${out:?}/program" "${out:?}/lib" && mkdir -p "$out/program" "$out/lib"
 try() { # name, program
     echo "== $1"
     timeout 120 "$mast" run "$2" || { echo "FAILED: $1, status $?"; failed=$((failed + 1)); }

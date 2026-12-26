@@ -17,7 +17,13 @@ static int stop;
 
 static void *__cdecl take(ULONG n) { return malloc(n); }
 static void __cdecl give(void *p) { free(p); }
-static INT_PTR __cdecl open_it(char *n, int flags, int mode) { return _open(n, flags, mode); }
+// Where the cabinet begins in its file: what a program with one behind something else adds to each place.
+static long behind;
+static INT_PTR __cdecl open_it(char *n, int flags, int mode) {
+  int f = _open(n, flags, mode);
+  if (f >= 0) _lseek(f, behind, SEEK_SET);
+  return f;
+}
 static UINT __cdecl read_it(INT_PTR f, void *p, UINT n) { return _read((int)f, p, n); }
 static UINT __cdecl write_it(INT_PTR f, void *p, UINT n) {
   for (UINT i = 0; i < n; i++) sum = sum * 31 + ((unsigned char *)p)[i];
@@ -25,7 +31,7 @@ static UINT __cdecl write_it(INT_PTR f, void *p, UINT n) {
   return _write((int)f, p, n);
 }
 static int __cdecl close_it(INT_PTR f) { return _close((int)f); }
-static long __cdecl seek_it(INT_PTR f, long to, int how) { return _lseek((int)f, to, how); }
+static long __cdecl seek_it(INT_PTR f, long to, int how) { return _lseek((int)f, how == SEEK_SET ? to + behind : to, how) - behind; }
 
 static INT_PTR __cdecl told(FDINOTIFICATIONTYPE kind, PFDINOTIFICATION n) {
   if (strcmp(n->pv, "mine")) printf("  the user's value is wrong\n");
@@ -69,6 +75,24 @@ int main(void) {
   close_it(f);
   int ok = FDICopy(h, "two.cab", path, 0, told, 0, "mine");
   printf("copied: %d, error %d %d\n", ok, e.erfOper, e.fError);
+  // The same one behind 512 other bytes, looked for as the setups do that WiX makes.
+  static char all[1 << 20];
+  FILE *in = fopen(file, "rb"), *out = fopen("C:\\behind.bin", "wb");
+  size_t n = fread(all + 512, 1, sizeof all - 512, in);
+  fwrite(all, 1, n + 512, out);
+  fclose(in);
+  fclose(out);
+  f = open_it("C:\\behind.bin", _O_RDONLY | _O_BINARY, 0);
+  for (long at = 0; at <= 768; at += 256) {
+    _lseek((int)f, at, SEEK_SET);
+    is = FDIIsCabinet(h, f, &info);
+    printf("at %ld: %d, stands at %ld\n", at, is, _lseek((int)f, 0, SEEK_CUR));
+  }
+  close_it(f);
+  behind = 512;
+  ok = FDICopy(h, "behind.bin", "C:\\", 0, told, 0, "mine");
+  printf("copied: %d, error %d %d\n", ok, e.erfOper, e.fError);
+  behind = 0;
   stop = 1;
   ok = FDICopy(h, "two.cab", path, 0, told, 0, "mine");
   printf("stopped: %d, error %d %d\n", ok, e.erfOper, e.fError);
