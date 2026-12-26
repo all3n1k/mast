@@ -79,7 +79,7 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `ScriptCacheGetHeight` | usp10.dll | implemented | `runtime/src/uniscribe_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/usp10/nf-usp10-scriptcachegetheight) | – | Waits | Waits |
 | `ScriptCPtoX` | usp10.dll | implemented | `runtime/src/uniscribe_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/usp10/nf-usp10-scriptcptox) | – | Waits | Waits |
 | `ScriptFreeCache` | usp10.dll | implemented | `runtime/src/uniscribe.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/usp10/nf-usp10-scriptfreecache) | – | Waits | Waits |
-| `ScriptGetCMap` | usp10.dll | partial | `runtime/src/uniscribe_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/usp10/nf-usp10-scriptgetcmap) | – | Waits | Waits |
+| `ScriptGetCMap` | usp10.dll | implemented | `runtime/src/uniscribe_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/usp10/nf-usp10-scriptgetcmap) | – | Waits | Waits |
 | `ScriptGetFontAlternateGlyphs` | usp10.dll | stub | `runtime/src/uniscribe_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/usp10/nf-usp10-scriptgetfontalternateglyphs) | – | Waits | Waits |
 | `ScriptGetFontFeatureTags` | usp10.dll | partial | `runtime/src/uniscribe_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/usp10/nf-usp10-scriptgetfontfeaturetags) | – | Waits | Waits |
 | `ScriptGetFontLanguageTags` | usp10.dll | partial | `runtime/src/uniscribe_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/usp10/nf-usp10-scriptgetfontlanguagetags) | – | Waits | Waits |

@@ -5,9 +5,9 @@
 //! glyph index, where a character stands for its glyph; and a few functions of DCs that few programs call.
 
 use crate::effects::*;
-use crate::gdi::{GetPixel, GetTextExtentExPointW, GetTextExtentPoint32W, char_width, dc_of, drawn_font, drawn_width, shorter};
+use crate::gdi::{GLYPH, GetPixel, char_width, dc_of, drawn_font, drawn_width, shorter};
 use crate::k_base::fail;
-use crate::own::{Wide, copy, fill, scratch};
+use crate::own::{copy, fill, scratch};
 use crate::state::*;
 
 /// host/draw.c's outline of a character: a the font, b the character, c a room for 64-bit numbers, d how many it has. It
@@ -223,10 +223,11 @@ pub fn abc<S: Sys>(s: &S, d: u64, c: u64) -> Result<(i64, i64, i64), Fault> {
 }
 
 /// GetGlyphOutline: GGO_METRICS 0, _BITMAP 1, _NATIVE 2, _BEZIER 3, _GRAY2_BITMAP 4, _GRAY4_BITMAP 5, _GRAY8_BITMAP 6.
-/// GGO_GLYPH_INDEX 0x80 changes nothing, as a character is its own glyph. GLYPHMETRICS is the black box, its origin 8
+/// GGO_GLYPH_INDEX 0x80 says that it is a glyph. GLYPHMETRICS is the black box, its origin 8
 /// and the step to the next glyph 16.
 fn outline<S: Sys>(s: &S, h: u64, c: u64, format: u64, metrics: u64, size: u64, to: u64, matrix: u64) -> Answer {
     let d = dc_of(s, h);
+    let c = c | if format & 0x80 != 0 { GLYPH } else { 0 };
     let format = format & 0x7F;
     if d == 0 || format > 6 { return Ok(GDI_ERROR); }
     let (at, n) = parts(s, drawn_font(s, d), c, matrix)?;
@@ -234,9 +235,7 @@ fn outline<S: Sys>(s: &S, h: u64, c: u64, format: u64, metrics: u64, size: u64, 
     let l = scratch(s, 32 * most);
     let count = lines(at, n, l, most);
     let (left, top, width, height) = black_box(l, count);
-    let b = scratch(s, 2);
-    poke16(b, c);
-    let step = drawn_width(s, d, Wide { at: b, count: 1 });
+    let step = drawn_width(s, d, c);
     s.w32(metrics, if width < 1 { 1 } else { width as u64 })?;
     s.w32(metrics + 4, if height < 1 { 1 } else { height as u64 })?;
     s.w32(metrics + 8, left as u64)?;
@@ -288,19 +287,19 @@ pub fn GetGlyphOutlineA<S: Sys>(s: &S, h: u64, c: u64, format: u64, metrics: u64
     outline(s, h, c, format, metrics, size, to, matrix)
 }
 
-// Glyph indices: as GetGlyphIndices gives them, the characters.
+// Glyphs, as GetGlyphIndices gives them.
 
-pub fn GetTextExtentPointI<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { GetTextExtentPoint32W(s, h, at, count, to) }
-pub fn GetTextExtentExPointI<S: Sys>(s: &S, h: u64, at: u64, count: u64, most: u64, fit: u64, dx: u64, to: u64) -> Answer { GetTextExtentExPointW(s, h, at, count, most, fit, dx, to) }
+pub fn GetTextExtentPointI<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { crate::gdi::GetTextExtentPointI(s, h, at, count, to) }
+pub fn GetTextExtentExPointI<S: Sys>(s: &S, h: u64, at: u64, count: u64, most: u64, fit: u64, dx: u64, to: u64) -> Answer { crate::gdi::GetTextExtentExPointI(s, h, at, count, most, fit, dx, to) }
 fn width_of<S: Sys>(s: &S, d: u64, first: u64, at: u64, i: u64) -> Result<u64, Fault> {
-    Ok(char_width(s, d, if at != 0 { s.r16(at + 2 * i)? } else { first + i }) as u64)
+    Ok(char_width(s, d, GLYPH | if at != 0 { s.r16(at + 2 * i)? } else { (first + i) & 0xFFFF }) as u64)
 }
 pub fn GetCharABCWidthsI<S: Sys>(s: &S, h: u64, first: u64, count: u64, at: u64, to: u64) -> Answer {
     let d = dc_of(s, h);
     if d == 0 { return Ok(0); }
     let mut i = 0u64;
     while i < count & 0xFFFFFFFF {
-        let (a, b, c) = abc(s, d, if at != 0 { s.r16(at + 2 * i)? } else { (first & 0xFFFF) + i })?;
+        let (a, b, c) = abc(s, d, GLYPH | if at != 0 { s.r16(at + 2 * i)? } else { (first + i) & 0xFFFF })?;
         s.w32(to + 12 * i, a as u64)?;
         s.w32(to + 12 * i + 4, b as u64)?;
         s.w32(to + 12 * i + 8, c as u64)?;
