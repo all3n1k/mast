@@ -65,6 +65,9 @@ NtOpenThread status(out:handle,u32,in:OBJECT_ATTRIBUTES,in:CLIENT_ID)
 NtOpenProcess status(out:handle,u32,in:OBJECT_ATTRIBUTES,in:CLIENT_ID)
 NtDuplicateObject status(handle,handle,handle,out:handle,u32,u32,u32)
 NtCreateMutant status(out:handle,u32,in:OBJECT_ATTRIBUTES,u32)
+NtOpenEvent status(out:handle,u32,in:OBJECT_ATTRIBUTES)
+NtOpenMutant status(out:handle,u32,in:OBJECT_ATTRIBUTES)
+NtOpenSemaphore status(out:handle,u32,in:OBJECT_ATTRIBUTES)
 NtCreateSemaphore status(out:handle,u32,in:OBJECT_ATTRIBUTES,u32,u32)
 NtWaitForMultipleObjects status(u32,in:handle*0,u32,u32,ptr)
 NtQueryAttributesFile status(in:OBJECT_ATTRIBUTES,ptr)
@@ -896,6 +899,7 @@ PlayMetaFileRecord bool(handle,io:handle*3,ptr,u32)
 SetWinMetaFileBits handle(u32,ptr,handle,in:METAFILEPICT)
 
 dll shell32.dll
+size MastNetAddressProc
 SHCreateDirectoryExW i32(handle,wstr,in:SECURITY_ATTRIBUTES)
 SHCreateDirectoryExA i32(handle,str,in:SECURITY_ATTRIBUTES)
 SHOpenFolderAndSelectItems i32(ptr,u32,in:ptr*1,u32)

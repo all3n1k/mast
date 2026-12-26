@@ -18,6 +18,7 @@ x86_64-w64-mingw32-gcc -O1 -municode -mwindows "$here/comctl.c" -lcomctl32 -o "$
 printf 'int main(void) { return 5; }\n' > "$out/quiet.c"
 x86_64-w64-mingw32-gcc -O1 "$out/quiet.c" -o "$out/program/quiet.exe"
 x86_64-w64-mingw32-gcc -O1 -municode -mwindows "$here/shell.c" -lshell32 -lshlwapi -lole32 -luuid -lcomdlg32 -lcomctl32 -luxtheme -ldwmapi -limm32 -o "$out/program/shell.exe"
+for c in x86_64 i686; do $c-w64-mingw32-gcc -O1 -Wall -D_WIN32_WINNT=0x0601 "$here/netaddress.c" -lshell32 -liphlpapi -lws2_32 -o "$out/program/netaddress-$c.exe"; done
 x86_64-w64-mingw32-gcc -O1 "$here/folders.c" -lcomdlg32 -lshell32 -lole32 -luuid -o "$out/program/folders.exe"
 i686-w64-mingw32-gcc -O1 "$here/folders.c" -lcomdlg32 -lshell32 -lole32 -luuid -o "$out/program/folders32.exe"
 x86_64-w64-mingw32-gcc -O1 -municode -mwindows "$here/embedded.c" -o "$out/program/embedded.exe"
@@ -34,6 +35,8 @@ MAST_IDENTITY_LOG="$PWD/$out/identity.log" MAST_PASTEBOARD=mast.test.$$ MAST_CON
 grep -q "^name=Mast GUI Test icon=32x32" "$out/identity.log" || { echo "FAIL: the program's name and icon: $(cat "$out/identity.log" 2>/dev/null)"; code=$((code + 1)); }
 # comctl32's controls, property sheets and task dialogs.
 MAST_IDENTITY_LOG="$PWD/$out/identity-bare.log" MAST_PASTEBOARD=mast.test.$$ MAST_CONTAINERS="$PWD/$out/containers" "$mast" run --env MAST_PASTEBOARD=mast.test.$$ "$out/program/comctl.exe" || code=$((code + $?))
+# The network address control, and the balloon tip of an edit control.
+for c in x86_64 i686; do MAST_CONTAINERS="$PWD/$out/containers" timeout 60 "$mast" run "$out/program/netaddress-$c.exe" || code=$((code + 1)); done
 # comctl32's classes for a program that doesn't load it.
 MAST_CONTAINERS="$PWD/$out/containers" "$mast" run "$out/program/classes.exe" || code=$((code + $?))
 MAST_CONTAINERS="$PWD/$out/containers" "$mast" run "$out/program/gone.exe" || code=$((code + $?))
@@ -108,7 +111,19 @@ shortcuts() { # COMPILER KEYS WANT
 for c in x86_64 i686; do
   $c-w64-mingw32-gcc -O1 -Wall "$here/shortcuts.c" -o "$out/program/shortcuts-$c.exe" -lgdi32
   shortcuts $c "" "23|71|[one two three] 13 13|ctrl+25|ctrl+shift+25|71|[one two three] 4 8|ctrl+58|char 24|71|[one three] 4 4|24|ctrl+56|char 22|71|[two one three] 4 4|ctrl+08|71|[two one three] 4 4|command 1|command 3|command 2|command 4|1B|char 27|alt+25 sys|alt+26 sys|ctrl+24|ctrl+0D|char 10|72|0 others down|73|" || code=$((code + 1))
-  shortcuts $c windows "27|71|[one two three] 1 1|alt+25 sys|shift+alt+25 sys|71|[one two three] 1 1|58|71|[oxne two three] 2 2|25|56|71|[oxxne two three] 2 2|alt+08 sys|menu|71|[oxxne two three] 2 2|53|shift+53|shift+5A|BC|BE|DB|alt+26 sys|26|0D|72|0 others down|73|" || code=$((code + 1))
+  shortcuts $c windows "27|71|[one two three] 1 1|alt+25 sys|shift+alt+25 sys|71|[one two three] 1 1|58|71|[oxne two three] 2 2|25|56|71|[oxxne two three] 2 2|alt+08 sys|menu|71|[oxxne two three] 2 2|53|shift+53|shift+5A|BC|BE|DB|alt+26 sys|26|0D|char 13|72|0 others down|73|" || code=$((code + 1))
+done
+# The Mac's keyboard: each key by Apple's code for it, and what Windows' programs get. What they are to get is from Microsoft's page of
+# virtual keys and its table of scan codes, not from Mast's own.
+keys_want="08:0E=8|2E:E053|0D:1C=13|09:0F=9|09:0F=9|1B:01=27|25:E04B|27:E04D|26:E048|28:E050|24:E047|23:E04F|21:E049|22:E051|2D:E052"
+keys_want="$keys_want|70:3B|71:3C|72:3D|73:3E|74:3F|75:40|76:41|77:42|78:43|79:44|7A:57|7B:58"
+keys_want="$keys_want|60:52=48|61:4F=49|62:50=50|63:51=51|64:4B=52|65:4C=53|66:4D=54|67:47=55|68:48=56|69:49=57|6E:53=46|6A:37=42|6B:4E=43|6D:4A=45|6F:E035=47|0D:E01C=13|90:45"
+{ echo "window Keys"; echo "wait 300"
+  for k in backspace delete enter tab shift+tab escape left right up down home end pageup pagedown help f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 kp0 kp1 kp2 kp3 kp4 kp5 kp6 kp7 kp8 kp9 kp. 'kp*' kp+ kp- kp/ kpenter clear 1 a z; do echo "key mac+$k"; done; } > "$out/keys.script"
+for c in x86_64 i686; do
+  $c-w64-mingw32-gcc -O1 -Wall "$here/keys.c" -o "$out/program/keys-$c.exe"
+  got=$(MAST_INPUT_SCRIPT="$PWD/$out/keys.script" MAST_CONTAINERS="$PWD/$out/containers" timeout 60 "$mast" run "$out/program/keys-$c.exe" 2> /dev/null | tr -d '\r')
+  [ "$got" = "|$keys_want|31:02=49|41:1E=975A:2C=122" ] || { echo "FAIL: the Mac's keys, $c: $got"; code=$((code + 1)); }
 done
 tray 64 x86_64-w64-mingw32-gcc || code=$((code + 1))
 tray 32 i686-w64-mingw32-gcc || code=$((code + 1))

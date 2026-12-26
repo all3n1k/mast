@@ -54,6 +54,7 @@ mast_nt_NtAllocateVirtualMemory runtime::api::nt_NtAllocateVirtualMemory iiiiiii
 mast_nt_NtFreeVirtualMemory runtime::api::nt_NtFreeVirtualMemory iiiii>i
 mast_nt_NtQueryVirtualMemory runtime::api::nt_NtQueryVirtualMemory iiiiiii>i
 mast_nt_NtCreateEvent runtime::api::nt_NtCreateEvent iiiiii>i
+mast_nt_NtOpenEvent runtime::api::nt_NtOpenEvent iiii>i
 mast_nt_NtSetEvent runtime::api::nt_NtSetEvent iii>i
 mast_nt_NtWaitForSingleObject runtime::api::nt_NtWaitForSingleObject iiii>i
 mast_nt_NtCreateKey runtime::api::nt_NtCreateKey iiiiiiii>i
@@ -79,11 +80,13 @@ mast_nt_NtResetEvent runtime::api::nt_NtResetEvent iii>i
 mast_nt_NtClearEvent runtime::api::nt_NtClearEvent ii>i
 mast_nt_NtPulseEvent runtime::api::nt_NtPulseEvent iii>i
 mast_nt_NtCreateMutant runtime::api::nt_NtCreateMutant iiiii>i
+mast_nt_NtOpenMutant runtime::api::nt_NtOpenMutant iiii>i
 mast_nt_NtReleaseMutant runtime::api::nt_NtReleaseMutant iii>i
 mast_nt_NtCreateKeyedEvent runtime::api::nt_NtCreateKeyedEvent iiiii>i
 mast_nt_NtWaitForKeyedEvent runtime::api::nt_NtWaitForKeyedEvent iiiii>i
 mast_nt_NtReleaseKeyedEvent runtime::api::nt_NtReleaseKeyedEvent iiiii>i
 mast_nt_NtCreateSemaphore runtime::api::nt_NtCreateSemaphore iiiiii>i
+mast_nt_NtOpenSemaphore runtime::api::nt_NtOpenSemaphore iiii>i
 mast_nt_NtReleaseSemaphore runtime::api::nt_NtReleaseSemaphore iiii>i
 mast_nt_NtWaitForMultipleObjects runtime::api::nt_NtWaitForMultipleObjects iiiiii>i
 mast_nt_NtDelayExecution runtime::api::nt_NtDelayExecution iii>i
@@ -5169,6 +5172,10 @@ mast_msi_MsiGetFeatureCostW runtime::api::msi_MsiGetFeatureCostW iiiiii>i
 mast_msi_MsiGetFeatureCostA runtime::api::msi_MsiGetFeatureCostA iiiiii>i
 mast_msi_MsiGetFeatureInfoW runtime::api::msi_MsiGetFeatureInfoW iiiiiiii>i
 mast_msi_MsiGetFeatureInfoA runtime::api::msi_MsiGetFeatureInfoA iiiiiiii>i
+mast_msi_MsiSetFeatureAttributesW runtime::api::msi_MsiSetFeatureAttributesW iiii>i
+mast_msi_MsiSetFeatureAttributesA runtime::api::msi_MsiSetFeatureAttributesA iiii>i
+mast_msi_MsiEnumComponentCostsW runtime::api::msi_MsiEnumComponentCostsW iiiiiiiii>i
+mast_msi_MsiEnumComponentCostsA runtime::api::msi_MsiEnumComponentCostsA iiiiiiiii>i
 mast_msi_MsiGetProductPropertyW runtime::api::msi_MsiGetProductPropertyW iiiii>i
 mast_msi_MsiGetProductPropertyA runtime::api::msi_MsiGetProductPropertyA iiiii>i
 mast_msi_MsiOpenPackageW runtime::api::msi_MsiOpenPackageW iii>i
@@ -7112,6 +7119,8 @@ mast_shell_rest_SHQueryRecycleBinA runtime::api::shell_rest_SHQueryRecycleBinA i
 mast_shell_rest_SHEmptyRecycleBinA runtime::api::shell_rest_SHEmptyRecycleBinA iiii>i
 mast_shell_rest_ShellExec_RunDLLW runtime::api::shell_rest_ShellExec_RunDLLW iiiii>i
 mast_shell_rest_ShellExec_RunDLLA runtime::api::shell_rest_ShellExec_RunDLLA iiiii>i
+mast_netaddress_InitNetworkAddressControl runtime::api::netaddress_InitNetworkAddressControl i>i
+mast_netaddress_MastNetAddressProc runtime::api::netaddress_MastNetAddressProc iiiii>i
 mast_tray_Shell_NotifyIconW runtime::api::tray_Shell_NotifyIconW iii>i
 mast_tray_Shell_NotifyIconA runtime::api::tray_Shell_NotifyIconA iii>i
 mast_tray_Shell_NotifyIconGetRect runtime::api::tray_Shell_NotifyIconGetRect iii>i

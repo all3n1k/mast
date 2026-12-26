@@ -840,6 +840,7 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `MastNet_Refuse` | netprofm.dll | partial | `runtime/src/netlist.rt` | no page of its own | – | Waits | Waits |
 | `MastNet_SetDestinationAddresses` | netprofm.dll | partial | `runtime/src/netlist.rt` | no page of its own | – | Waits | Waits |
 | `MastNet_SetSimulatedProfileInfo` | netprofm.dll | partial | `runtime/src/netlist.rt` | no page of its own | – | Waits | Waits |
+| `MastNetAddressProc` | shell32.dll | implemented | `runtime/src/netaddress.rt` | no page of its own | – | Waits | Waits |
 | `MastNetLink_GetCost` | netprofm.dll | implemented | `runtime/src/netlist.rt` | no page of its own | – | Waits | Waits |
 | `MastNetLink_GetDataPlanStatus` | netprofm.dll | implemented | `runtime/src/netlist.rt` | no page of its own | – | Waits | Waits |
 | `MastNetList_Clone` | netprofm.dll | implemented | `runtime/src/netlist.rt` | no page of its own | – | Waits | Waits |
@@ -1523,6 +1524,8 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `MsiEndTransaction` | msi.dll | partial | `runtime/src/msi_main.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msiendtransaction) | – | Waits | Waits |
 | `MsiEnumClientsA` | msi.dll | implemented | `runtime/src/msi_product.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msienumclientsa) | – | Waits | Waits |
 | `MsiEnumClientsW` | msi.dll | implemented | `runtime/src/msi_product.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msienumclientsw) | – | Waits | Waits |
+| `MsiEnumComponentCostsA` | msi.dll | implemented | `runtime/src/msi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msienumcomponentcostsa) | – | Waits | Waits |
+| `MsiEnumComponentCostsW` | msi.dll | implemented | `runtime/src/msi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msienumcomponentcostsw) | – | Waits | Waits |
 | `MsiEnumComponentQualifiersA` | msi.dll | partial | `runtime/src/msi_product.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msienumcomponentqualifiersa) | – | Waits | Waits |
 | `MsiEnumComponentQualifiersW` | msi.dll | partial | `runtime/src/msi_product.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msienumcomponentqualifiersw) | – | Waits | Waits |
 | `MsiEnumComponentsA` | msi.dll | implemented | `runtime/src/msi_product.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msienumcomponentsa) | – | Waits | Waits |
@@ -1647,6 +1650,8 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `MsiSetExternalUIA` | msi.dll | implemented | `runtime/src/msi_main.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msisetexternaluia) | – | Waits | Waits |
 | `MsiSetExternalUIRecord` | msi.dll | implemented | `runtime/src/msi_main.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msisetexternaluirecord) | – | Waits | Waits |
 | `MsiSetExternalUIW` | msi.dll | implemented | `runtime/src/msi_main.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msisetexternaluiw) | – | Waits | Waits |
+| `MsiSetFeatureAttributesA` | msi.dll | implemented | `runtime/src/msi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msisetfeatureattributesa) | – | Waits | Waits |
+| `MsiSetFeatureAttributesW` | msi.dll | implemented | `runtime/src/msi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msisetfeatureattributesw) | – | Waits | Waits |
 | `MsiSetFeatureStateA` | msi.dll | implemented | `runtime/src/msi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msisetfeaturestatea) | – | Waits | Waits |
 | `MsiSetFeatureStateW` | msi.dll | implemented | `runtime/src/msi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msisetfeaturestatew) | – | Waits | Waits |
 | `MsiSetInstallLevel` | msi.dll | implemented | `runtime/src/msi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msisetinstalllevel) | – | Waits | Waits |
