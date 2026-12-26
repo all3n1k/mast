@@ -78,6 +78,35 @@ static void done_with(void *stack) {
 }
 static uint64_t mine(void) { uint64_t *p = pthread_getspecific(key); return p ? *p : 0; }
 
+// Whether a 64-bit program runs with the Mac's gs, whose first words are the TEB's while it does. That saves two calls of the kernel for
+// each call of the API, but a program that reads other places of the TEB by gs itself finds the Mac's there.
+int mast_intel_shares;
+
+// A thread's first 64 variables of TlsAlloc, which Mono's code reads by gs itself, are in the TEB where the Mac has the values of some keys
+// of pthread_key_create. With these keys taken nobody else writes there, and each thread has its variables in both places.
+#define SLOTS 0x1480
+#define SLOT_COUNT 64
+static int take_slots(void) {
+    pthread_key_t all[1024];
+    int count = 0, ours = 0;
+    while (count < 1024 && !pthread_key_create(&all[count], NULL)) count++;
+    for (int i = 0; i < count; i++) {
+        uint64_t slot = all[i] - SLOTS / 8, word = 0;
+        if (slot >= SLOT_COUNT) { pthread_key_delete(all[i]); continue; }
+        // That a key's number says where its value is, only a look tells.
+        pthread_setspecific(all[i], &word);
+        __asm__ volatile("movq %%gs:(%1), %0" : "=r"(word) : "r"(SLOTS + 8 * slot));
+        ours += word == (uint64_t)&word;
+        pthread_setspecific(all[i], NULL);
+    }
+    return ours == SLOT_COUNT;
+}
+// Sets such a variable of a thread, whichever runs: the runtime's lock is held, and a thread leaves the list before it ends.
+uint64_t mast_intel_slot(uint64_t t, uint64_t i, uint64_t value) {
+    if (mast_intel_shares && i < SLOT_COUNT && F(t, I_READY)) __atomic_store_n((uint64_t *)(F(t, I_BASE) + SLOTS + 8 * i), value, __ATOMIC_SEQ_CST);
+    return 0;
+}
+
 // Once in each thread that runs the guest.
 void mast_intel_ready(uint64_t t) {
     uint64_t *p = mmap(NULL, ALTERNATE + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -99,7 +128,11 @@ void mast_intel_ready(uint64_t t) {
             __asm__ volatile("movq %%gs:(%1), %0" : "=r"(word) : "r"((uint64_t)i * 8));
             same = word == ((volatile uint64_t *)at)[i];
         }
-        if (same) { F(t, I_BASE) = at; F(t, I_READY) = 1; return; }
+        if (!same) continue;
+        F(t, I_BASE) = at;
+        if (mast_intel_shares) memcpy((void *)(at + SLOTS), (void *)(F(t, THREAD_TEB) + SLOTS), 8 * SLOT_COUNT);
+        F(t, I_READY) = 1;
+        return;
     }
     static const char text[] = "mast: this macOS keeps a thread's variables where Mast doesn't find them\n";
     write(2, text, sizeof text - 1);
@@ -309,10 +342,6 @@ uint64_t x86_mode(uint64_t narrow) {
     return narrow;
 }
 
-// Whether a 64-bit program runs with the Mac's gs, whose first words are the TEB's while it does. That saves two calls of the kernel for
-// each call of the API, but a program that reads other places of the TEB by gs itself finds the Mac's there.
-int mast_intel_shares;
-
 // Set while one thread may write to another's words: who leaves without the runtime's lock looks at it, see `_mast_intel_end`.
 uint32_t mast_intel_arraying;
 
@@ -331,8 +360,8 @@ uint64_t mast_intel_array(uint64_t t, uint64_t array) {
 // Before the first thread runs the guest: the handlers, and the page that the stubs find the runtime's entries in.
 uint64_t mast_arm_start(void) {
     pthread_key_create(&key, done_with);
-    const char *shares = getenv("MAST_INTEL_GS");
-    mast_intel_shares = shares && !strcmp(shares, "shared");
+    const char *gs = getenv("MAST_INTEL_GS");
+    mast_intel_shares = !(gs && !strcmp(gs, "own")) && take_slots();
     // The slots of the keys are words of what gs has the base of, which only a look at one tells.
     pthread_setspecific(key, &key);
     for (uint64_t at = 0; at < 8192 && !mast_intel_place; at += 8) { uint64_t word; __asm__ volatile("movq %%gs:(%1), %0" : "=r"(word) : "r"(at)); if (word == (uint64_t)&key) mast_intel_place = at; }

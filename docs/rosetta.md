@@ -16,7 +16,7 @@ tests in it, and Steam signs in and shows its pages.
 | **State** | Second stage, 24 December 2026: with the graphics engines and the libraries of others |
 | **Runs on** | Meant for macOS 15 and later on Apple silicon. Tried on macOS 27.4 only |
 | **Needs to build** | No certificate, no entitlement, no provisioning profile, nothing of the Keychain |
-| **A call of the API** | About 380 ns in a 64-bit program, 45 ns with [the shared gs](#two-ways-to-cross), 110 ns in a 32-bit one. The main build: 22 and 45 ns |
+| **A call of the API** | About 45 ns in a 64-bit program, 380 ns where [gs changes](#two-ways-to-cross), 110 ns in a 32-bit one. The main build: 22 and 45 ns |
 | **Compiled by** | rustc, for tests. A build for others has to be [Rattle's own](#rattles-own-compiler) |
 
 **On this page:** [Build it](#build-it) · [Libraries and engines](#libraries-and-engines) · [How it differs](#how-it-differs) · [Two ways to cross](#two-ways-to-cross) · [What a call costs](#what-a-call-costs) · [Tests](#tests) · [What Rosetta doesn't do](#what-rosetta-doesnt-do) · [Not there yet](#not-there-yet) · [Rattle's own compiler](#rattles-own-compiler)
@@ -121,22 +121,26 @@ of the call, by the descriptions that 32-bit programs need anyway.
 
 A 64-bit program finds its TEB by gs, and the Mac's functions find their thread by it too.
 
-- **By default gs changes** with each way in and out, by a call of the Mac's kernel. Everything in the TEB is where programs expect it. Two
-  changes are nearly all that a call costs.
-- **With `MAST_INTEL_GS=shared` gs stays the Mac's**, and 11 words at its beginning are exchanged with the TEB's: the stack's bounds, the
-  fiber, the TEB's address, the thread's numbers, its variables, the PEB and the last error. That is what compilers use by gs. A program
-  that reads another place of the TEB by gs itself finds the Mac's there, and one that writes there breaks the Mac's thread. One
-  that moves its stack by the TEB's address and then reads the bounds by gs sees the old ones until its next call.
+- **By default gs stays the Mac's**, and 11 words at its beginning are exchanged with the TEB's: the stack's bounds, the fiber, the TEB's
+  address, the thread's numbers, its blocks of variables, the PEB and the last error. That is what compilers use by gs.
+- **With `MAST_INTEL_GS=own` gs changes** with each way in and out, by a call of the Mac's kernel. Everything in the TEB is where programs
+  expect it. Two changes are nearly all that a call costs: about 380 ns instead of 40.
 
-So the second way is eight times as fast and right for less. It is an option until more programs were tried with it. Deadlock is one that
-was: `set MAST_INTEL_GS=shared` in the game's entry of `choices.conf`, or `MAST_INTEL_GS=shared` in the environment.
+The first 64 variables of `TlsAlloc` are read by gs too, by the code that Mono makes, for one. In the TEB they are where the Mac has the
+values of 64 keys of `pthread_key_create`. Mast takes these keys as it starts, so that nobody else writes there, and keeps the variables in
+both places (`take_slots` in `host/intel/signals.c`, `tests/threads/slots.c`). Where it can't have the keys, gs changes.
+
+What the default is not right for: a program that reads yet another place of the TEB by gs itself finds the Mac's there, and one that writes
+there breaks the Mac's thread. One that sets a variable by gs itself doesn't find it with `TlsGetValue`. One that moves its stack by the TEB's
+address and then reads the bounds by gs sees the old ones until its next call. For such a game: `set MAST_INTEL_GS=own` in its entry of
+`choices.conf`, or `MAST_INTEL_GS=own` in the environment.
 
 The way back into the program is a jump, to where the call goes on, which `SYSCALL` leaves in rcx. `IRETQ`, which can restore everything at once, is
 only for what isn't a plain return: a callback, an exception, a step, 32-bit code. **Under Rosetta threads wait for each other at it**: 8 ns
 in one thread, 51 in each of two, 111 in each of four. In Deadlock, which calls from a dozen threads, the main thread spent three
 quarters of its time there.
 
-A function of a bridge's, such as a method of Direct3D, is called without the runtime's lock, as in the main build. With the shared gs, in each of so many threads:
+A function of a bridge's, such as a method of Direct3D, is called without the runtime's lock, as in the main build. By default, in each of so many threads:
 
 | | 1 | 2 | 4 |
 | --- | --- | --- | --- |
@@ -226,7 +230,7 @@ Found by tests of its behaviour, `tests/intel/facts.c` among them:
 | | What it takes |
 | --- | --- |
 | **macOS 15** | A Mac with it. The compiler finds no function that is too new for it without a check, but nothing was run there. Files opened inside a folder only (`O_RESOLVE_BENEATH`) and the search for the Mac's thread block are the first to look at |
-| **Games** | None was tried. What a [call costs](#what-a-call-costs) shows most in games with many small calls, so the shared gs matters there |
+| **Games** | Deadlock was played. What a [call costs](#what-a-call-costs) shows most in games with many small calls |
 | **.NET Framework** | Mono's own part for the Mac |
 | **ARM64 programs** | Never: Rosetta is for x86-64 processes only |
 | **A Mac with an Intel processor** | Not a goal, and not tried |
