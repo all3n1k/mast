@@ -274,6 +274,8 @@ If a check fails, the block is left before the instruction has done anything, an
 - **The table of blocks** has 4 million places of 16 bytes, and functions that are beside each other in the program are beside each other in it
   (`lookup_place` in `cpu/src/translate.rt`). With thousands of functions, as games have, that keeps what they call in fewer lines of the processor's caches.
   `tests/speed/functions.py` measures calls among 1 to 16,384 functions.
+- **Calls through a register or memory** remember where they went first. The call compares its target with that address and is a `bl` to
+  the block, as a direct call is. One that goes to a second address is made again with a look in the table of blocks (`called` in `cpu/src/jit.rt`).
 - **Calls through a register** go past the safepoint of a function that only returns. The table of blocks has a bit for that, which returns and jumps
   take off, so that a program which goes round by them alone can still be stopped. `cpu/test/changes.c` has four such programs.
 - **Small functions** are in the block of their call: up to 8 plain instructions and 32 bytes that go straight to a return. What the block knows

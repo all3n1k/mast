@@ -85,10 +85,15 @@ pub const EXIT_CALL_ONWARD: u64 = 8;
 /// The same two for a conditional branch that is taken, which is TAKEN_BACK bytes before.
 pub const EXIT_TAKEN: u64 = 9;
 pub const EXIT_TAKEN_ONWARD: u64 = 10;
-pub const LAST_EXIT: u64 = EXIT_TAKEN_ONWARD;
+/// A call through a register or memory that didn't go anywhere yet, or that goes elsewhere now: the interpreter makes it, and
+/// `jit::called` looks where it went.
+pub const EXIT_FIRST: u64 = 11;
+/// The `bl` of such a call that goes where it went first, while that has no code. The guest's address is in T3.
+pub const EXIT_AGAIN: u64 = 12;
+pub const LAST_EXIT: u64 = EXIT_AGAIN;
 pub const PAST_SAFEPOINT: u64 = 8;
 /// Where a table of exits has that of `kind`. The first four are together, and the others after what `jit` has there.
-pub fn exit_slot(kind: u64) -> u64 { match kind { EXIT_STOP => 80, EXIT_CALL => 96, EXIT_RETURN => 104, EXIT_ONWARD => 112, EXIT_CALL_ONWARD => 120, EXIT_TAKEN => 136, EXIT_TAKEN_ONWARD => 144, _ => kind << 3 } }
+pub fn exit_slot(kind: u64) -> u64 { match kind { EXIT_STOP => 80, EXIT_CALL => 96, EXIT_RETURN => 104, EXIT_ONWARD => 112, EXIT_CALL_ONWARD => 120, EXIT_TAKEN => 136, EXIT_TAKEN_ONWARD => 144, EXIT_FIRST => 152, EXIT_AGAIN => 160, _ => kind << 3 } }
 
 /// Bits of the table of pages, as in `memory`, and the one that says that code in it was translated.
 const READ: u64 = 1;
@@ -1015,7 +1020,16 @@ impl T {
             } else if !again {
                 let (packed, last) = (self.stacks[i as usize], self.lasts[i as usize]);
                 float_stack::flush(self, packed, last);
+                let at = self.c.here();
                 self.leave(self.rips[i as usize], self.kinds[i as usize]);
+                if self.kinds[i as usize] == EXIT_FIRST {
+                    // What the call compares its target with, see `jit::called`: how far back its `bl` is, as no address of the guest's is
+                    // so low. It is written while others read it, so all eight bytes at once.
+                    if self.c.here() < site_target(at) { self.put(NOP); }
+                    let compared = self.values[i as usize];
+                    patch(compared, load_near(16, compared, self.c.here()));
+                    self.c.quad(at.wrapping_sub(self.backs[i as usize]));
+                }
             }
             i = i.wrapping_add(1);
         }
@@ -1402,6 +1416,18 @@ impl T {
         let i = self.stubs;
         self.to_stub(branch_zero(0, 0, 17, true), rip, EXIT_INDIRECT);
         if i < self.stubs { self.backs[i as usize] = self.c.here(); }
+    }
+
+    /// Leaves unless a call to the address in T3 goes where it went first. It gives the number of the stub, which wants to know where
+    /// the call's `bl` is.
+    fn same_target(&mut self, rip: u64) -> u64 {
+        self.put(load_near(16, 0, 0));
+        let compared = self.c.here().wrapping_sub(4);
+        self.put(logic(true, EOR, false, 16, 16, T3, LSL, 0));
+        let i = self.stubs;
+        self.to_stub(branch_zero(0, 0, 16, true), rip, EXIT_FIRST);
+        if i < self.stubs { self.values[i as usize] = compared; }
+        i
     }
 
     /// PF and AF are those of a result in `r` and of operands whose exclusive or is in AF already.
@@ -3193,7 +3219,11 @@ pub fn ending(t: &mut T, insn: &Insn) -> bool {
             true
         }
         ops::CALL => {
-            let r = if insn.a == IMM { 32 } else { let r = indirect_target(t, insn); if r != T3 { t.put(mov(true, T3, r)); } t.look_up(insn.at); T3 };
+            let r = if insn.a == IMM { 32 } else { let r = indirect_target(t, insn); if r != T3 { t.put(mov(true, T3, r)); } T3 };
+            // Most calls through a register or memory only ever go to one place. Those are a `bl` to it, and the others look in the table.
+            let one = r != 32 && !crate::jit::goes_about(insn.at);
+            let stub = if one { t.same_target(insn.at) } else { 0 };
+            if r != 32 && !one { t.look_up(insn.at); }
             t.put(add_sub_imm(!insn.low, true, false, AT, 27, bytes, false));
             t.at(4, NO_REGISTER, 0, BIAS - bytes);
             t.check(insn, size, WRITE);
@@ -3202,7 +3232,7 @@ pub fn ending(t: &mut T, insn: &Insn) -> bool {
             if t.returns { t.to_stub(load_near(T4, next_at, next_at), next, EXIT_INTERPRET); } else { t.gap(); }
             t.access(memory(size, STORE, T4, AT, 0));
             t.put(add_sub_imm(!insn.low, true, false, 27, 27, bytes, false));
-            if r != 32 { t.put(mov(true, AT, T3)); }
+            if r != 32 && !one { t.put(mov(true, AT, T3)); }
             // The pair for the return: its address, and the code after this call that goes there.
             shadow(t, insn);
             let address = t.here();
@@ -3211,7 +3241,10 @@ pub fn ending(t: &mut T, insn: &Insn) -> bool {
             t.put(RETURN_KEPT);
             let at = t.here();
             patch(address, adr(A, address, at + 4));
-            if r != 32 { t.put(branch_link_register(16)); }
+            if one {
+                t.put(branch(at, t.exit(EXIT_AGAIN), true));
+                if stub < t.stubs { t.backs[stub as usize] = at; }
+            } else if r != 32 { t.put(branch_link_register(16)); }
             if t.returns {
                 // What follows is in this block, see `jit::cut` for what happens if it changes meanwhile.
                 if r == 32 { t.to_stub(branch(0, 0, true), target, if target > insn.at { EXIT_TAKEN_ONWARD } else { EXIT_TAKEN }); }
@@ -3313,6 +3346,18 @@ fn shadow(t: &mut T, insn: &Insn) {
     }
 }
 
+/// The pair of a call that the interpreter has just made, to return to the code at `after`.
+pub fn keep_return(cpu: Cpu, after: u64) {
+    let rsp = cpu.get(4 << 3);
+    let at = cpu.at.wrapping_add(SHADOW).wrapping_add(if cpu.narrow() { ((rsp >> 3) & 127) << 4 } else { rsp & 0x7F0 });
+    if let Ok(next) = crate::memory::read(cpu, rsp, if cpu.narrow() { 2 } else { 3 }) {
+        unsafe {
+            core::operations::store(at as usize as *mut u64, next);
+            core::operations::store(at.wrapping_add(8) as usize as *mut u64, after);
+        }
+    }
+}
+
 /// The target of an indirect jump or call, in a register.
 fn indirect_target(t: &mut T, insn: &Insn) -> u64 {
     let r = register_of(insn, insn.a);
@@ -3332,6 +3377,9 @@ pub fn branches(op: u64) -> bool {
 /// The store of where a call's return goes, just before the call's `bl`. With `load_near` of the return address into T4 before
 /// it, `jit::cut` knows a call by it.
 pub const RETURN_KEPT: u64 = 0xF9000000 | (((SHADOW + 8) >> 3) << 10) | (T1 << 5) | A;
+
+/// Where the exit to EXIT_FIRST at `at` has what its call compares the target with: after the address of the call.
+pub fn site_target(at: u64) -> u64 { (at + 19) & !7 }
 
 /// Before the exit of a conditional jump that has to come by its stub: nop. Else how far back the jump is.
 pub const STAYS: u64 = 0xD503201F;
