@@ -3,7 +3,7 @@
 //
 // host/home.c: where mast-host is started from. The Dock keeps an icon of what ran from /Applications among its recent apps, once it is a
 // few seconds in the Dock and whatever it does at its end, and that icon is no use: mast-host starts nothing by itself. It keeps none of
-// what runs from elsewhere. So for a framework in /Applications the four mast-host apps, a few megabytes, are copied to
+// what runs from elsewhere. So for a framework in /Applications the mast-host apps, a few megabytes, are copied to
 // ~/Library/Application Support/Mast/Host, beside a link to the framework's libraries. A new version of the framework gets a new copy.
 // MAST_HOST_HOME, for tests, is a folder to use for it wherever the framework is.
 
@@ -54,6 +54,8 @@ const char *mast_host_home(const char *root) {
     for (int i = 0; good && i < 4; i++) {
         snprintf(from, sizeof from, "%s/Helpers/%s", real, apps[i]);
         snprintf(to, sizeof to, "%s/Helpers/%s", made, apps[i]);
+        // The build for Rosetta 2 has none for ARM64 programs.
+        if (i && access(from, F_OK)) continue;
         good = !copyfile(from, to, NULL, COPYFILE_DATA | COPYFILE_STAT | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW);
     }
     snprintf(from, sizeof from, "%s/Libraries", real);
