@@ -1697,7 +1697,7 @@ static mbi_status host_write(mbi_addr to, const void *from, size_t size) {
     memcpy((void *)to, from, size);
     return MBI_OK;
 }
-static void *host_map(mbi_addr at, size_t size, uint32_t access) { return ask(ASK_READABLE, at, size, access & 3, 0) ? (void *)at : NULL; }
+static void *host_map(mbi_addr at, size_t size, uint32_t access) { return ask(ASK_READABLE, at, size, access & 3, 0) ? (void *)bridge_far(at) : NULL; }
 static mbi_status host_expose(const void *at, size_t size, uint32_t access) {
     if (guests((uint64_t)at) || !(access & 3)) return MBI_BAD_ARGUMENT;
     mast_runtime_lock();
@@ -1710,8 +1710,8 @@ static void host_conceal(const void *at, size_t size) {
     mark((uint64_t)at, (uint64_t)at + size, 0);
     mast_runtime_unlock();
 }
-static mbi_status host_allocate(size_t size, void **out) { *out = (void *)ask(ASK_ALLOCATE, size, 0, 0, 0); return *out ? MBI_OK : MBI_NO_MEMORY; }
-static void host_release(void *at) { ask(ASK_FREE, (uint64_t)at, 0, 0, 0); }
+static mbi_status host_allocate(size_t size, void **out) { *out = (void *)bridge_far(ask(ASK_ALLOCATE, size, 0, 0, 0)); return *out ? MBI_OK : MBI_NO_MEMORY; }
+static void host_release(void *at) { ask(ASK_FREE, bridge_near((uint64_t)at), 0, 0, 0); }
 
 // The bridge whose code called one of the services, by where it returns to.
 static Bridge *caller(void *back) {
@@ -1873,7 +1873,7 @@ static uint64_t host_call_program(mbi_addr function, const char *types, const ui
     return bridge_enter(called, &c) ? c.result : 0;
 }
 // For 32-bit programs, where in a 64-bit process nothing has to be done.
-static void *host_low(const void *at, size_t size) { return bridge_narrow ? narrow_low(at, size) : (void *)at; }
+static void *host_low(const void *at, size_t size) { return bridge_narrow ? (void *)bridge_far((uint64_t)narrow_low(at, size)) : (void *)at; }
 static mbi_status host_add_structures(const mbi_structure *of, size_t count) {
     Scope *scope = CALLERS_SCOPE();
     os_unfair_lock_lock(&tables);
