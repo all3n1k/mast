@@ -43,9 +43,8 @@ pub const SECURITY: u64 = 1024;
 pub const PROPERTIES: u64 = 1032;
 /// The key for memory that a program protects, 32 bytes, once it is made, see `dpapi`.
 pub const MEMORY_KEY: u64 = 1040;
-/// The algorithms that bcrypt has ready, 52 places, see `bcrypt`, and the named keys, see `cng`.
+/// The algorithms that bcrypt has ready, 52 places, see `bcrypt`. The place after them, 1488, is free.
 pub const ALGORITHMS: u64 = 1072;
-pub const KEYS: u64 = 1488;
 // At 1496 is the list of change notifications, see `changes`, at 1504 and 1512 how far the hive is read, see `registry`, and
 // at 1520 and 1528 the process's door, see `door`, and at 1536 the container's key, see `dpapi`, and
 // at 1544 the process's token, see `token`.

@@ -81,7 +81,12 @@ pub fn NtCreateFile<S: Sys>(s: &S, out: u64, access: u64, attributes: u64, io: u
     }
     let spot = match file_spot(s, attributes)? { Ok(spot) => spot, Err(e) => return Ok(e) };
     match file::create(s, spot, access, file_attributes, share, how, options) {
-        Ok((handle, did)) => { s.w64(out, passed_on(s, attributes, handle)?)?; io_status(s, io, SUCCESS, did) }
+        Ok((handle, did)) => {
+            // Neither FILE_SYNCHRONOUS_IO_ALERT nor _NONALERT: requests on it may go on after the call.
+            if options & 0x30 == 0 { if let Ok(o) = object::get(s, handle, FILE) { poke(o + file::STATE, peek(o + file::STATE) | file::OVERLAPPED); } }
+            s.w64(out, passed_on(s, attributes, handle)?)?;
+            io_status(s, io, SUCCESS, did)
+        }
         Err(e) => Ok(e),
     }
 }
@@ -129,6 +134,12 @@ pub fn NtWriteFile<S: Sys>(s: &S, handle: u64, event: u64, routine: u64, context
     }
 }
 
+/// FILE_MODE_INFORMATION: FILE_SYNCHRONOUS_IO_NONALERT, 0x20, unless it was opened to be used with OVERLAPPEDs. libuv, which Node.js is
+/// built on, ends the program if the pipe to its parent process says that it is synchronous.
+fn mode(o: u64) -> u64 {
+    let device = peek(o + file::DEVICE);
+    if if device == crate::path::PIPE_DEVICE { crate::named_pipe::is_overlapped(o) } else { device == crate::path::SOCKET_DEVICE || peek(o + file::STATE) & file::OVERLAPPED != 0 } { 0 } else { 0x20 }
+}
 /// The parts of the FILE_INFORMATION_CLASS structures.
 pub fn file_information<S: Sys>(s: &S, o: u64, class: u64) -> Result<(u64, u64, u64), u64> {
     if class == 23 || class == 24 {
@@ -157,7 +168,7 @@ pub fn file_information<S: Sys>(s: &S, o: u64, class: u64) -> Result<(u64, u64, 
         7 => b.u32(0),
         8 => b.u32(peek(o + file::ACCESS)),
         14 => b.u64(file::position(s, o)),
-        16 => b.u32(0x20),
+        16 => b.u32(mode(o)),
         17 => b.u32(0),
         34 => { b.u64(stat.created); b.u64(stat.accessed); b.u64(stat.written); b.u64(stat.changed); b.u64(allocated); b.u64(size); b.u32(attributes); b.u32(0); }
         35 => { b.u32(attributes); b.u32(0); }
@@ -170,7 +181,7 @@ pub fn file_information<S: Sys>(s: &S, o: u64, class: u64) -> Result<(u64, u64, 
                 b.u32(0);
                 b.u32(peek(o + file::ACCESS));
                 b.u64(file::position(s, o));
-                b.u32(0x20);
+                b.u32(mode(o));
                 b.u32(0);
             }
             let name = full.from(2);
