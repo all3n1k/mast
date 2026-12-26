@@ -258,6 +258,20 @@ def consolidation_unwind():
 
 UNWIND['MastConsolidateReturn'] = consolidation_unwind()
 
+# FRAME of guest.s: eight registers pushed and 0x38 bytes. Its instructions, and what undoes them.
+FRAME = bytes.fromhex('53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 38')
+
+
+def frame_unwind(quick):
+    """The unwind data of a quick function with that frame, whose prologue doesn't stand at its beginning, or None."""
+    at = quick.find(FRAME)
+    if at < 0:
+        return None
+    codes = [(16, 2 | (0x38 // 8 - 1) << 4)]
+    for end, register in ((12, 15), (10, 14), (8, 13), (6, 12), (4, 7), (3, 6), (2, 5), (1, 3)):
+        codes.append((end, register << 4))
+    return struct.pack('<BBBB', 1, at + 16, len(codes), 0) + b''.join(struct.pack('<BB', at + end, code) for end, code in codes)
+
 
 def aligned(n, unit):
     return (n + unit - 1) // unit * unit
@@ -399,9 +413,17 @@ def image(library, code, place=None, tables32=None, arm=False, libraries=None):
     if data:
         sections.append((b'.data', data_at, bytes(data), 0xC0000040))
         end = data_at + aligned(len(data), 4096)
-    unwound = [(places[row.key], len(code[name])) for name, row in library.exports.items() if name in UNWIND and place is None and not arm]
+    unwound, infos = [], []
+    for row in dict((row.key, row) for row in library.exports.values() if isinstance(row, Function)).values() if place is None and not arm else ():
+        body = code.get(row.name if row.guest else row.name + '@quick', b'')
+        info = UNWIND.get(row.name) if row.guest else frame_unwind(body)
+        if info:
+            unwound.append((places[row.key], len(body), info))
     if unwound:
-        infos = [UNWIND[name] for name, row in library.exports.items() if name in UNWIND]
+        # Those who look a function up go by its address.
+        unwound.sort()
+        infos = [info for _, _, info in unwound]
+        unwound = [(at, size) for at, size, _ in unwound]
         info, offsets = b'', []
         for one in infos:
             offsets.append(len(info))

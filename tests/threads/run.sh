@@ -53,6 +53,9 @@ for compiler in x86_64 i686; do
   echo "quick, $compiler"
   (cd "$out" && "$mast" run "quick-$compiler.exe" 20000 times) || failed=$((failed + 1))
   (cd "$out" && MAST_INTERPRET=1 "$mast" run "quick-$compiler.exe" 500) || failed=$((failed + 1))
+  $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/sorts.c -o "$out/sorts-$compiler.exe"
+  echo "sorting and searching, $compiler"
+  (cd "$out" && "$mast" run "sorts-$compiler.exe") || failed=$((failed + 1))
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/text.c -o "$out/text-$compiler.exe"
   echo "text and memory, $compiler"
   (cd "$out" && "$mast" run "text-$compiler.exe") || failed=$((failed + 1))

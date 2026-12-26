@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The few exports that are x86-64 code: those that a stub can't be, because they change registers or stay in the
-// guest. Each is a leaf, so it needs no unwind data.
+// guest. Nearly each is a leaf, so it needs no unwind data.
 
 .intel_syntax noprefix
 .text
@@ -65,7 +65,7 @@ MastConsolidateReturn:
 
 // What programs call all the time and Windows does without its kernel, Mast does without the runtime, whose lock all threads
 // of a process share. NAME@quick stands before NAME's stub: it does the usual case and returns, or runs into the stub at its end,
-// with the arguments as they came, and the runtime does the rest. Each is a leaf that keeps to the volatile registers.
+// with the arguments as they came, and the runtime does the rest. Each but the last few is a leaf that keeps to the volatile registers.
 // `sync.rt` has the meaning of the words, and `process::OWN_IN_PEB` Mast's own at 0xF00 in the PEB.
 
 .macro QUICK name
@@ -819,3 +819,187 @@ QUICK wcsncmp
 2:  sbb eax, eax
     or eax, 1
     ret
+
+// Sorting and searching call back into the program for each comparison, and from the runtime each such call lets its lock go and
+// takes it again: a sound library that sorts its tables on seven threads had them wait for each other for half a minute.
+// So these do it here, as crt_text.rt does: heap sort, with the same comparisons in the same order, and so the same result. What
+// isn't right with the arguments is the runtime's. Unlike the others these have a frame, whose unwind data tools/signatures.py
+// makes from FRAME: what the program throws in a comparison, or a longjmp there, goes through it.
+.macro FRAME
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 0x38
+.endm
+.macro UNFRAME
+    add rsp, 0x38
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    ret
+.endm
+// Compares what is at rbx plus these two: the flags are of the result.
+.macro COMPARED a, b, context
+.if \context
+    lea rdx, [rbx + \a]
+    lea r8, [rbx + \b]
+    mov rcx, rdi
+.else
+    lea rcx, [rbx + \a]
+    lea rdx, [rbx + \b]
+.endif
+    call rsi
+    test eax, eax
+.endm
+// rbx: the elements, rbp: the size of one, rsi: the comparison, rdi: its context. All places are in bytes from rbx: r12 the heap's
+// end, r15 the element that goes down first, r13 the one that goes down now, r14 the greater of the two below it.
+.macro SORT context
+    test rcx, rcx
+    jz 9f
+    test r8, r8
+    jz 9f
+    test r9, r9
+    jz 9f
+    cmp rdx, 2
+    jae 1f
+    ret
+1:  mov rax, rdx
+    mov r10, rdx
+    mul r8
+    mov rdx, r10
+    jo 9f // mov leaves the flags
+.if \context
+    mov r11, [rsp + 0x28]
+.endif
+    FRAME
+    mov rbx, rcx
+    mov rbp, r8
+    mov rsi, r9
+    mov r12, rax
+.if \context
+    mov rdi, r11
+.endif
+    mov r15, rdx
+    shr r15, 1
+    imul r15, r8
+2:  test r15, r15
+    jz 3f
+    sub r15, rbp
+    mov r13, r15
+    jmp 6f
+    // The greatest is first: it goes to the end, and the one from there goes down.
+3:  sub r12, rbp
+    jz 8f
+    mov rcx, rbx
+    lea rdx, [rbx + r12]
+    xor r13d, r13d
+4:  mov r8, rbp
+5:  cmp r8, 8
+    jb 7f
+    mov rax, [rcx]
+    mov r9, [rdx]
+    mov [rcx], r9
+    mov [rdx], rax
+    add rcx, 8
+    add rdx, 8
+    sub r8, 8
+    jmp 5b
+7:  test r8, r8
+    jz 6f
+    movzx eax, byte ptr [rcx]
+    movzx r9d, byte ptr [rdx]
+    mov [rcx], r9b
+    mov [rdx], al
+    inc rcx
+    inc rdx
+    dec r8
+    jmp 7b
+6:  lea r14, [r13 * 2 + rbp]
+    cmp r14, r12
+    jae 2b
+    lea rax, [r14 + rbp]
+    cmp rax, r12
+    jae 1f
+    COMPARED rax, r14, \context
+    jle 1f
+    add r14, rbp
+1:  COMPARED r14, r13, \context
+    jle 2b
+    lea rcx, [rbx + r13]
+    lea rdx, [rbx + r14]
+    mov r13, r14
+    jmp 4b
+8:  UNFRAME
+9:
+.endm
+QUICK qsort
+    SORT 0
+QUICK qsort_s
+    SORT 1
+
+// The first is found where the halves meet: r12 and r13 are the numbers of the elements between which it is.
+.macro SEARCH context
+    test rdx, rdx
+    jz 9f
+    test r9, r9
+    jz 9f
+    mov rax, [rsp + 0x28]
+    test rax, rax
+    jz 9f
+.if \context
+    mov r11, [rsp + 0x30]
+.endif
+    FRAME
+    mov rbx, rdx
+    mov rbp, r9
+    mov rsi, rax
+    mov r15, rcx
+.if \context
+    mov rdi, r11
+.endif
+    xor r12d, r12d
+    mov r13, r8
+1:  cmp r12, r13
+    jae 4f
+    lea r14, [r12 + r13]
+    shr r14, 1
+    mov rax, r14
+    imul rax, rbp
+    add rax, rbx
+    mov [rsp + 0x28], rax
+.if \context
+    mov rcx, rdi
+    mov rdx, r15
+    mov r8, rax
+.else
+    mov rcx, r15
+    mov rdx, rax
+.endif
+    call rsi
+    test eax, eax
+    jz 3f
+    js 2f
+    lea r12, [r14 + 1]
+    jmp 1b
+2:  mov r13, r14
+    jmp 1b
+3:  mov rax, [rsp + 0x28]
+    jmp 5f
+4:  xor eax, eax
+5:  UNFRAME
+9:
+.endm
+QUICK bsearch
+    SEARCH 0
+QUICK bsearch_s
+    SEARCH 1
