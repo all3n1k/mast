@@ -34,14 +34,17 @@ const VARIABLES: [(&[u8], &[u8]); 31] = [
 /// Zeroed memory on the process's heap, which the guest can see, or 0.
 pub fn guest_keep<S: Sys>(s: &S, size: u64) -> u64 { heap::allocate(s, s.p(HEAP), size, true) }
 
-/// Where Mast's own words are in the page of the PEB, past what Windows has there: `Clock::counter_scale`, and how many threads
-/// wait in WaitOnAddress, in 32 bits. A 32-bit program's PEB has them at the same place.
+/// Where Mast's own word is in the page of the PEB, past what Windows has there: `Clock::counter_scale`. A 32-bit program's PEB has it
+/// at the same place.
 pub const OWN_IN_PEB: u64 = 0xF00;
+/// Behind the PEB, and 0x1000 behind a 32-bit program's: how many threads wait in WaitOnAddress, 1024 numbers of 32 bits by the address,
+/// see `sync::waiters_at`.
+pub const WAITERS: u64 = 0x4000;
 
 /// The PEB, its loader data and the parameters, before any image is there.
 pub fn set_up<S: Sys>(s: &S) -> Result<(), u64> {
     if !s.arm() { vm::shared(s); }
-    let (b, _) = vm::allocate(s, 0, 0x4000, vm::MEM_COMMIT | vm::MEM_RESERVE, 4, 0)?;
+    let (b, _) = vm::allocate(s, 0, WAITERS + 0x1000, vm::MEM_COMMIT | vm::MEM_RESERVE, 4, 0)?;
     s.set_p(PEB, b);
     let Some(process_heap) = heap::create(s, 2, 0) else { return Err(NO_MEMORY); };
     s.set_p(HEAP, process_heap);

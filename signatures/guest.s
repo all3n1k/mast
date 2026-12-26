@@ -628,12 +628,18 @@ QUICK \name
     ret
 9:
 .endr
-// Nobody in the process waits for an address.
+// Nobody waits for the address, nor for another with its place, see `waiters_at` in runtime/src/sync.rt.
 .irp name, WakeByAddressSingle, WakeByAddressAll, RtlWakeAddressSingle, RtlWakeAddressAll
 QUICK \name
     mfence
-    mov rax, gs:[0x60]
-    cmp dword ptr [rax + 0xF08], 0
+    mov rax, rcx
+    mov rdx, rcx
+    shr rax, 2
+    shr rdx, 12
+    xor eax, edx
+    and eax, 1023
+    mov rdx, gs:[0x60]
+    cmp dword ptr [rdx + rax * 4 + 0x4000], 0
     jne 9f
     ret
 9:
