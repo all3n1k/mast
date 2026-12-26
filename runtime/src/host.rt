@@ -164,6 +164,8 @@ pub fn start_waiter(a: u64) -> u64 { 0 }
 pub fn deliver(a: u64) -> u64 { 0 }
 pub fn mast_events_start(a: u64) -> u64 { 0 }
 pub fn mast_log(a: u64, b: u64) -> u64 { 0 }
+/// Whether MAST_TRACE_LATER holds the trace back, see `mast_ui_main` in host/ui.m.
+pub fn mast_trace_held(a: u64) -> u64 { 0 }
 pub fn mast_own_key(key: u64) -> u64 { 0 }
 pub fn mast_confine(container: u64, resources: u64, program: u64, work: u64) -> u64 { 0 }
 pub fn mast_offline() -> u64 { 0 }

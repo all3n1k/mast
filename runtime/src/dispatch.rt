@@ -13,7 +13,7 @@ use crate::status::*;
 
 /// Ends a function of the API: its scratch space is free again, and a fault becomes an exception.
 pub fn finish(s: &Mac, mark: u64, r: Answer) -> u64 {
-    if s.p(TRACE) != 0 { match r { Ok(v) => given(s, v), Err(Fault::Access(at, _)) if service(s) => { given(s, 0xC0000005); let _ = at; } _ => {} } }
+    if s.p(TRACE) != 0 && host::mast_trace_held(0) == 0 { match r { Ok(v) => given(s, v), Err(Fault::Access(at, _)) if service(s) => { given(s, 0xC0000005); let _ = at; } _ => {} } }
     s.set_t(SCRATCH, mark);
     if s.t(SPILLED) != 0 { spilled_back(s); }
     match r {

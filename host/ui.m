@@ -1765,6 +1765,9 @@ static void *embed_reader(void *unused) {
 
 // Whether the trace waits to be asked for, see `Ltrace` in host/dispatch.s.
 volatile int mast_trace_waits;
+int64_t mast_trace_held(int64_t unused) { (void)unused; return mast_trace_waits; }
+// From the start, as the main thread comes to `mast_ui_main` only with the first window.
+__attribute__((constructor)) static void trace_waits(void) { mast_trace_waits = getenv("MAST_TRACE_LATER") != NULL; }
 
 void mast_ui_main(void) {
     // MAST_JIT_STATS=N tells the translator's counts every N seconds, for programs that show no window yet too.
@@ -1801,7 +1804,6 @@ void mast_ui_main(void) {
     // step a program is slow at is found so without the millions of calls before it.
     if (getenv("MAST_TRACE_LATER")) {
         static int token;
-        mast_trace_waits = 1;
         notify_register_dispatch("mast.trace", &token, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int t) { (void)t; mast_trace_waits = !mast_trace_waits; });
     }
     if (script && *script) { scripted = 1; mast_script_watch(); pthread_t t; pthread_create(&t, NULL, run_scripts, strdup(script)); pthread_detach(t); }
