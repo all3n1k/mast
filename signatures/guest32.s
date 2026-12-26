@@ -746,10 +746,10 @@ QUICK RtlTryEnterCriticalSection
 QUICK RtlLeaveCriticalSection
     mov ecx, [esp + 4]
     mov edx, fs:[0x24]
-    cmp [ecx + 12], edx
-    jne 9f
+    // Whichever thread calls, as sync.rt has it. One that nobody has is the runtime's.
     mov eax, [ecx + 8]
     sub eax, 1
+    js 9f
     jnz 4f
     mov [ecx + 8], eax
     mov [ecx + 12], eax

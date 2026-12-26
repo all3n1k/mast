@@ -404,10 +404,10 @@ QUICK RtlTryEnterCriticalSection
 9:
 QUICK RtlLeaveCriticalSection
     mov edx, gs:[0x48]
-    cmp [rcx + 16], rdx
-    jne 9f
+    // Whichever thread calls, as sync.rt has it. One that nobody has is the runtime's.
     mov r8d, [rcx + 12]
     sub r8d, 1
+    js 9f
     jnz 4f
     mov [rcx + 12], r8d
     mov [rcx + 16], r8
@@ -425,7 +425,7 @@ QUICK RtlLeaveCriticalSection
 4:  mov [rcx + 12], r8d
     xor eax, eax
     ret
-    // Still this thread's, for the runtime to leave.
+    // This thread's now, for the runtime to leave.
 3:  mov [rcx + 16], rdx
     mov dword ptr [rcx + 12], 1
 9:
