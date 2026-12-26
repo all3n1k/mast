@@ -42,8 +42,8 @@ static void tidy(int parent, const char *name) {
     if (!d && own >= 0) close(own);
     int held = 0, looked = 0;
     for (struct dirent *e; d && (e = readdir(d));) {
-        // Memory with a name, of windows, of processes, and pictures of windows.
-        if (!named(e->d_name, "mnpw")) continue;
+        // Images that processes share, memory with a name, of windows, of processes, and pictures of windows.
+        if (!named(e->d_name, "imnpw")) continue;
         if (!held && flock(guard, LOCK_EX | LOCK_NB)) break;
         held = 1;
         int f = openat(folder, e->d_name, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);

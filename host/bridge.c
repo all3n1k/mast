@@ -1354,11 +1354,16 @@ static uint64_t fetch(uint64_t t, uint64_t at) {
 }
 
 static const void *own_image, *main_image;
+// Zeros that take no memory before they are written: calloc writes pieces of this size whole.
+static void *nothing(size_t size) {
+    void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return p == MAP_FAILED ? calloc(1, size) : p;
+}
 static void mark(uint64_t at, uint64_t end, uint8_t rights) {
     const uint64_t from __unused = at & ~0xFFFull;
     for (at &= ~0xFFFull; at < end; at += 4096) {
         if (guests(at) || at >> 47) continue;
-        if (!bridge_pages[at >> 32]) bridge_pages[at >> 32] = calloc(1, 0x100000);
+        if (!bridge_pages[at >> 32]) bridge_pages[at >> 32] = nothing(0x100000);
         uint8_t *p = &bridge_pages[at >> 32][at >> 12 & 0xFFFFF];
         *p = rights ? *p | rights : 0;
     }

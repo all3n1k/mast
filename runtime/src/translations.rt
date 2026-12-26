@@ -65,6 +65,9 @@ const O_BOTH: u64 = 0x2 | 0x200 | 0x1000000;
 const INDEX: u64 = 32;
 const BLOCKS: u64 = 40;
 const HEADER: u64 = 64;
+/// What `x86_load_kept` wants before the table, and the least table that is worth a file of the session's.
+const KEPT_HEAD: u64 = 80;
+const LEAST_KEPT: u64 = 0x40000;
 /// Of the file of what was learned: "MASTUSE2", how many places are taken, how many of the noted the last translation
 /// knew, how many are noted, the version of the translator that made that translation, then a bit for each two bytes of
 /// the image that says whether what starts there is noted, and the places, 32 bits each, 0 if nothing is noted there.
@@ -267,7 +270,22 @@ fn take(s: &Mac, fd: u64, secret: u64, name: u64, length: u64, m: u64) -> bool {
     let bytes = if index != 0 { peek(start + PAYLOAD + BLOCKS) } else { 0 };
     let mut good = index >= HEADER && index <= size && bytes <= size && PAYLOAD + index + bytes == size;
     let mut blocks = 0u64;
-    if good {
+    let mut kept = 0u64;
+    // The table is the same for all processes that have the image, and 19 MB for a browser's: one checks it and gives it to the others,
+    // as `pe::map` does with images.
+    let whole = round_up(KEPT_HEAD + index, 4096);
+    let facts = scratch(s, 8 * pe::FACT_COUNT);
+    let shared = if good && index >= LEAST_KEPT && s.shares_images() {
+        poke(facts, peek32(stat));
+        poke(facts + 8, peek(stat + 8));
+        poke(facts + 16, size);
+        poke(facts + 24, peek(stat + 48) * 1000000000 + peek(stat + 56));
+        poke(facts + 32, peek(stat + 64) * 1000000000 + peek(stat + 72));
+        poke(facts + 40, MAGIC);
+        pe::shared_file(s, whole, facts)
+    } else { None };
+    if let Some((from, true)) = shared { if pe::shared_place(s, from, whole, facts).is_some() { kept = from + 1; } }
+    if good && kept == 0 {
         let at = mac::large(PAYLOAD + index);
         let mut got = 0u64;
         while got < PAYLOAD + index {
@@ -281,7 +299,15 @@ fn take(s: &Mac, fd: u64, secret: u64, name: u64, length: u64, m: u64) -> bool {
             tag(secret, at, PAYLOAD + index, mine);
             good = alike(mine, at + TAG);
         }
-        if good {
+        if let (true, Some((to, false))) = (good, shared) {
+            // Where the table's own head goes, there is what isn't wanted any more of what comes before it.
+            let b = mac::large(whole);
+            copy(b + KEPT_HEAD, at + PAYLOAD, index);
+            if pe::give(s, to, whole, facts, b, 0) { kept = to + 1; }
+            host::munmap(b, whole);
+        }
+        if let (false, Some((to, false))) = (good, shared) { pe::give_up(s, to, whole); }
+        if good && kept == 0 {
             let map = host::mmap(0, size, 1, PRIVATE_MAP, file, 0);
             if map < 0xFFFFFFFFFFFFF000 {
                 blocks = host::x86_load(s.thread, at + PAYLOAD, index, base, map + PAYLOAD + index, bytes);
@@ -289,6 +315,14 @@ fn take(s: &Mac, fd: u64, secret: u64, name: u64, length: u64, m: u64) -> bool {
             }
         }
         host::munmap(at, PAYLOAD + index);
+    }
+    if good && kept != 0 {
+        let (map, table) = (host::mmap(0, size, 1, PRIVATE_MAP, file, 0), host::mmap(0, whole, READ_AND_WRITE, PRIVATE_MAP, kept - 1, 0));
+        if map < 0xFFFFFFFFFFFFF000 && table < 0xFFFFFFFFFFFFF000 { blocks = host::x86_load_kept(s.thread, table + KEPT_HEAD, index, base, map + PAYLOAD + index, bytes); }
+        if blocks == 0 {
+            if map < 0xFFFFFFFFFFFFF000 { host::munmap(map, size); }
+            if table < 0xFFFFFFFFFFFFF000 { host::munmap(table, whole); }
+        }
     }
     host::close(file);
     if !good { host::unlinkat(fd, name, 0); }

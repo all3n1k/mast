@@ -74,7 +74,11 @@ pub fn page(pages: u64, at: u64) -> u64 {
 
 pub fn set_page(pages: u64, at: u64, value: u64) {
     let slot = pages + (at >> 32) * 8;
-    if peek(slot) == 0 { poke(slot, keep(0x100000)); }
+    if peek(slot) == 0 {
+        // calloc would write all of it, of which most programs use a page or two.
+        let part = crate::mac::large(0x100000);
+        poke(slot, if part == 0 || part >= 0xFFFFFFFFFFFFF000 { keep(0x100000) } else { part });
+    }
     poke8(peek(slot) + ((at >> 12) & 0xFFFFF), value);
 }
 
@@ -248,7 +252,23 @@ fn look<S: Place>(s: &S, place: usize, size: u64, down: bool) -> Option<u64> {
     None
 }
 
+/// Whether the table of pages has nothing at all for the 4 GB with this address: none of their pages was ever committed.
+fn no_pages(pages: u64, at: u64) -> bool { peek(pages + (at >> 32) * 8) == 0 }
+/// Where the 4 GB with this address end, or `end` if that is before.
+fn part_end(at: u64, end: u64) -> u64 { least(end, ((at >> 32) + 1) << 32) }
+
 fn set_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64) {
+    if value != 0 { set_some_pages(s, at, size, value); return; }
+    // A browser reserves a hundred gigabytes, takes what it wants of them and gives the rest back. To say of each of those pages that
+    // there is nothing took 28 MB, and as much again for the translator's table.
+    let mut here = at;
+    while here < at + size {
+        let end = part_end(here, at + size);
+        if !no_pages(s.t(PAGES), here) { set_some_pages(s, here, end - here, 0); }
+        here = end;
+    }
+}
+fn set_some_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64) {
     if has_code(s.t(PAGES), at, size) { s.forget_code(at, size); }
     let mut here = at;
     while here < at + size { set_page(s.t(PAGES), here, value); here += 4096; }
@@ -350,6 +370,19 @@ pub fn release<S: Vm>(s: &S, at: u64, size: u64, kind: u64) -> Result<(u64, u64)
     Ok((base, length))
 }
 
+/// Gives back what these pages hold, which the program said it doesn't want. Only memory of its own that it may read and write, and
+/// that the translator made nothing of: the rest stays as it is.
+pub fn discard<S: Vm>(s: &S, at: u64, size: u64) {
+    let Some(r) = find(s, at) else { return; };
+    if peek(r + 24) & KIND != MEM_PRIVATE || at + size > peek(r) + peek(r + 8) { return; }
+    let mut here = at;
+    while here < at + size {
+        if page(s.t(PAGES), here) != READ | WRITE | COMMITTED_PAGE { return; }
+        here += 4096;
+    }
+    s.renew(at, size);
+}
+
 // Placeholders, see `placeholders`.
 
 /// A part of a placeholder, or of memory that took the place of one, becomes a placeholder of its own.
@@ -444,6 +477,7 @@ pub fn place_between<S: Vm>(s: &S, size: u64, lowest: u64, highest: u64, align: 
 fn drop_pages<S: Vm>(s: &S, at: u64, size: u64) {
     let mut here = at;
     while here < at + size {
+        if no_pages(s.t(PAGES), here) { here = part_end(here, at + size); continue; }
         if page(s.t(PAGES), here) & COMMITTED_PAGE != 0 { s.set_p(COMMITTED, s.p(COMMITTED) - 4096); }
         here += 4096;
     }

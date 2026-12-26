@@ -409,6 +409,7 @@ pub fn leave<S: Sys>(s: &S, code: u64) -> ! {
     crate::job::ending(s);
     crate::peers::ending(s, code);
     crate::bundles::ending(s);
+    crate::pe::ending(s);
     crate::k_files::do_waiting(s);
     registry::compact(s);
     s.exit(code)
