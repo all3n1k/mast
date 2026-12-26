@@ -166,7 +166,7 @@ public:
         // Its pointers are the program's: 12 bytes in a 32-bit one.
         if (!to || n < (host->narrow ? 12 : sizeof(XAUDIO2FX_VOLUMEMETER_LEVELS))) return;
         XAUDIO2FX_VOLUMEMETER_LEVELS k, *l = &k;
-        if (host->narrow) { UINT v[3]; memcpy(v, to, sizeof v); k = { reinterpret_cast<float *>(uintptr_t{v[0]}), reinterpret_cast<float *>(uintptr_t{v[1]}), v[2] }; }
+        if (host->narrow) { UINT v[3]; memcpy(v, to, sizeof v); k = { program_pointer<float>(&v[0]), program_pointer<float>(&v[1]), v[2] }; }
         else memcpy(&k, to, sizeof k);
         std::lock_guard g(lock);
         for (UINT c = 0; c < l->ChannelCount; c++) {

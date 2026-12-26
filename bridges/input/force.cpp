@@ -25,7 +25,7 @@ struct View {
     static size_t size() { return host->narrow ? 56 : 80; }
     static size_t old_size() { return host->narrow ? 52 : 72; }
     DWORD &number(size_t o) const { return *reinterpret_cast<DWORD *>(at + o); }
-    template <class T> T *pointer(size_t o) const { uint64_t v = 0; memcpy(&v, at + o, p()); return reinterpret_cast<T *>(v); }
+    template <class T> T *pointer(size_t o) const { return program_pointer<T>(at + o); }
     bool good() const { return at && (number(0) == size() || number(0) == old_size()); }
     DWORD &flags() const { return number(4); }
     DWORD &duration() const { return number(8); }

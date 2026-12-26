@@ -17,7 +17,7 @@ size_t parameters_size(int kind) { return kind == RedEye && host->narrow ? 8 : E
 Areas areas_at(const void *p) {
     Areas a{};
     memcpy(&a.count, p, 4);
-    memcpy(&a.at, static_cast<const uint8_t *>(p) + (host->narrow ? 4 : 8), host->narrow ? 4 : 8);
+    a.at = program_pointer<const Box>(static_cast<const uint8_t *>(p) + (host->narrow ? 4 : 8));
     return a;
 }
 void put_areas(const Areas &a, void *to) {

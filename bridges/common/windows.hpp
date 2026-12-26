@@ -143,6 +143,26 @@ public:
     void set() const { if (o) host->event_set(o); }
 };
 
+// Where the 4 GB of a 32-bit program begin, for a pointer that is read as a number of 32 bits. It is 0 but on iOS, which has
+// nothing below 4 GB.
+inline uintptr_t narrow_base() {
+    static const uintptr_t base = [] {
+        void *at = nullptr;
+        if (!host->narrow || host->allocate(65536, &at) != MBI_OK) return uintptr_t{0};
+        host->release(at);
+        return reinterpret_cast<uintptr_t>(at) >> 32 << 32;
+    }();
+    return base;
+}
+// The pointer that the program has at `at`, of 4 or of 8 bytes.
+template <class T = uint8_t> T *program_pointer(const void *at) {
+    if (!host->narrow) { T *p; memcpy(&p, at, sizeof p); return p; }
+    uint32_t v; memcpy(&v, at, sizeof v);
+    return v ? reinterpret_cast<T *>(narrow_base() + v) : nullptr;
+}
+// Whether a 32-bit program can't have this address.
+inline bool beyond_program(const void *at) { return host->narrow && reinterpret_cast<uintptr_t>(at) >> 32 != narrow_base() >> 32; }
+
 // Memory that the program works with by a pointer that a function gave it: where a 32-bit program reaches it. What it grows
 // by is zero.
 class Reachable {

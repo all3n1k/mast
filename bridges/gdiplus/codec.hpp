@@ -36,6 +36,7 @@ inline size_t parameters_size(size_t n) { return host->narrow ? 4 + 28 * n : 8 +
 inline EncoderParameter parameter_at(const EncoderParameters *p, size_t i) {
     EncoderParameter e{};
     memcpy(&e, reinterpret_cast<const uint8_t *>(p) + parameters_size(i), host->narrow ? 28 : 32);
+    e.value = program_pointer<const void>(reinterpret_cast<const uint8_t *>(p) + parameters_size(i) + 24);
     return e;
 }
 struct Options {

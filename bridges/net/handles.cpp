@@ -52,7 +52,7 @@ void leave_program() { leaving = true; }
 void call_status(uint64_t callback, uint64_t id, uint64_t context, DWORD status, const void *info, DWORD n, DWORD size) {
     if (!callback || leaving) return;
     // What a 32-bit program can't reach is lent to it. A buffer of its own it gets as it gave it.
-    if (host->narrow && reinterpret_cast<uint64_t>(info) >> 32) {
+    if (beyond_program(info)) {
         uint64_t v[] = { id, context, status, reinterpret_cast<uint64_t>(info), n, };
         char types[40];
         snprintf(types, sizeof types, "vkZI{in:u8*=%u}I", size);
