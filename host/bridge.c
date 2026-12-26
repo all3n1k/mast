@@ -576,10 +576,14 @@ static uint32_t add_reached(void *function, const char *text, const void *const 
 static const mbi_interface **interfaces;
 static size_t interface_room, interface_count;
 static uint64_t iid_hash(const uint8_t *iid) { uint64_t a, b; memcpy(&a, iid, 8); memcpy(&b, iid + 8, 8); return (a ^ b * 31) * 0x9E3779B97F4A7C15ull >> 20; }
-static const mbi_interface *interface_of(const uint8_t *iid) {
+// Whether its methods have Windows' calling convention, as D3DMetal's do in the build for Rosetta 2, and not the Mac's.
+static int as_windows(const mbi_interface *of) { return of->method_count && of->methods[0].types && of->methods[0].types[0] == '%'; }
+// Two engines may describe the same interface, each with its own convention: a program that has Direct3D 9 from Mullion and 11 from
+// D3DMetal has both. An object is only what its own engine says.
+static const mbi_interface *interface_of(const uint8_t *iid, int windows) {
     if (!interface_room) return NULL;
     for (size_t i = iid_hash(iid) & (interface_room - 1); interfaces[i]; i = (i + 1) & (interface_room - 1))
-        if (!memcmp(interfaces[i]->iid, iid, 16)) return interfaces[i];
+        if (!memcmp(interfaces[i]->iid, iid, 16) && as_windows(interfaces[i]) == windows) return interfaces[i];
     return NULL;
 }
 // An interface that no bridge describes, as a private one of an engine's, has IUnknown's methods first all the same. A layer
@@ -589,17 +593,18 @@ static const mbi_interface unknown = { { 0, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 
 static const mbi_function unknown_windows_methods[] = { { "QueryInterface", "%ipqQ", 0 }, { "AddRef", "%Ip", 0 }, { "Release", "%Ip", 0 } };
 static const mbi_interface unknown_windows = { { 0, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46 }, "IUnknown", unknown_windows_methods, 3 };
 static const mbi_interface *asked_for(const uint8_t *iid, const Types *types) {
-    const mbi_interface *of = interface_of(iid);
+    const mbi_interface *of = interface_of(iid, types->windows != 0);
     return of ? of : types->windows ? &unknown_windows : &unknown;
 }
 const mbi_interface *bridge_interface(const uint8_t *iid) {
     bridge_lock();
-    const mbi_interface *of = interface_of(iid);
+    const mbi_interface *of = interface_of(iid, 0);
+    if (!of) of = interface_of(iid, 1);
     bridge_unlock();
     return of;
 }
 static void add_interface(const mbi_interface *of) {
-    if (interface_of(of->iid)) return;
+    if (interface_of(of->iid, as_windows(of))) return;
     if (2 * (interface_count + 1) > interface_room) {
         const mbi_interface **old = interfaces;
         size_t room = interface_room;
@@ -839,7 +844,7 @@ static void see_object(uint64_t object, const mbi_interface *of, Scope *scope) {
         table_put(&by_vtable, key, 1);
         know_table(vtable, of, scope);
         // An interface may be described more than once, by two bridges or by copies in one: see_newer looks for the one that came first.
-        const mbi_interface *first = interface_of(of->iid);
+        const mbi_interface *first = interface_of(of->iid, as_windows(of));
         if (first && first != of) table_put(&by_vtable, pair(vtable, (uint64_t)first), 1);
     }
     os_unfair_lock_unlock(&tables);
@@ -1219,7 +1224,7 @@ static uint64_t stub_of(uint64_t t, uint32_t number) {
 
 // Whether `newer` has all the methods of `of`, the same ones first, and more.
 static int extends(const mbi_interface *newer, const mbi_interface *of) {
-    if (newer->method_count <= of->method_count) return 0;
+    if (newer->method_count <= of->method_count || as_windows(newer) != as_windows(of)) return 0;
     for (uint32_t i = 0; i < of->method_count; i++) if (strcmp(newer->methods[i].name, of->methods[i].name)) return 0;
     return 1;
 }
@@ -1270,7 +1275,7 @@ static int see_newer(uint64_t t, uint64_t at) {
 static int is_itself(uint64_t object, const mbi_interface *of) {
     void *it = NULL, **vtable = *(void ***)object;
 #if defined(__x86_64__)
-    if (of->methods[0].types[0] == '%') {
+    if (as_windows(of)) {
         if (((int32_t (__attribute__((ms_abi)) *)(uint64_t, const uint8_t *, void **))vtable[0])(object, of->iid, &it) < 0 || !it) return 0;
         ((uint32_t (__attribute__((ms_abi)) *)(void *))(*(void ***)it)[2])(it);
         return (uint64_t)it == object;
