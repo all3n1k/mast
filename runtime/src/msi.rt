@@ -163,6 +163,8 @@ pub const VALID_STATES: u64 = 51;
 pub const INSTALL_LEVEL: u64 = 52;
 pub const DISK_SPACE: u64 = 53;
 pub const FEATURE_INFO: u64 = 54;
+pub const SET_FEATURE_ATTRIBUTES: u64 = 55;
+pub const COMPONENT_COSTS: u64 = 56;
 
 /// Asks it of whoever has the handle.
 pub fn ask<S: Sys>(s: &S, kind: u64, a: &mut Ask) -> Result<Reply, Fault> {
@@ -549,6 +551,22 @@ fn cost<S: Sys>(s: &S, h: u64, name: u64, tree: u64, state: u64, to: u64, narrow
 }
 pub fn MsiGetFeatureCostW<S: Sys>(s: &S, h: u64, name: u64, tree: u64, state: u64, to: u64) -> Answer { cost(s, h, name, tree, state, to, false) }
 pub fn MsiGetFeatureCostA<S: Sys>(s: &S, h: u64, name: u64, tree: u64, state: u64, to: u64) -> Answer { cost(s, h, name, tree, state, to, true) }
+pub fn MsiSetFeatureAttributesW<S: Sys>(s: &S, h: u64, name: u64, bits: u64) -> Answer { named(s, SET_FEATURE_ATTRIBUTES, h, name, bits & 0xFFFFFFFF, false) }
+pub fn MsiSetFeatureAttributesA<S: Sys>(s: &S, h: u64, name: u64, bits: u64) -> Answer { named(s, SET_FEATURE_ATTRIBUTES, h, name, bits & 0xFFFFFFFF, true) }
+fn component_costs<S: Sys>(s: &S, h: u64, name: u64, index: u64, state: u64, drive: u64, size: u64, cost: u64, meanwhile: u64, narrow: bool) -> Answer {
+    if drive == 0 || size == 0 || cost == 0 || meanwhile == 0 { return Ok(BAD_PARAMETER); }
+    s.w32(cost, 0)?;
+    s.w32(meanwhile, 0)?;
+    if s.r32(size)? != 0 { if narrow { s.w8(drive, 0)?; } else { s.w16(drive, 0)?; } }
+    let w = text_in(s, name, narrow)?;
+    let r = of_session(s, COMPONENT_COSTS, h, w, NOTHING, (index & 0xFFFFFFFF) | state << 32)?;
+    if r.code != 0 { return Ok(r.code); }
+    let code = give_text(s, r.t, drive, size, narrow)?;
+    if code == 0 { s.w32(cost, r.n)?; s.w32(meanwhile, r.m)?; }
+    Ok(code)
+}
+pub fn MsiEnumComponentCostsW<S: Sys>(s: &S, h: u64, name: u64, index: u64, state: u64, drive: u64, size: u64, cost: u64, meanwhile: u64) -> Answer { component_costs(s, h, name, index, state, drive, size, cost, meanwhile, false) }
+pub fn MsiEnumComponentCostsA<S: Sys>(s: &S, h: u64, name: u64, index: u64, state: u64, drive: u64, size: u64, cost: u64, meanwhile: u64) -> Answer { component_costs(s, h, name, index, state, drive, size, cost, meanwhile, true) }
 fn feature_info<S: Sys>(s: &S, h: u64, name: u64, bits: u64, title: u64, title_size: u64, help: u64, help_size: u64, narrow: bool) -> Answer {
     let w = text_in(s, name, narrow)?;
     let r = of_session(s, FEATURE_INFO, h, w, NOTHING, 0)?;

@@ -55,7 +55,11 @@ package 0
   '(': 3
   '': 2
   It has 7, [ProductName] is Small Product, but 7
-  costs 0 0 0
+  costs 0 0, attributes 1: 1627 0 1606 4, costs 0 and 1627
+  'c_extra' takes 234 0: C: 1 , then 259
+  'c_main' takes 234 0: C: 492 , then 259
+  'c_nothing' takes 1607 1607:  0 , then 1607
+  '' takes 234 0: C: 0 and more meanwhile, then 259
   Program Files\Small Product\sub\
   Extra 0: 2 3
   c_never 0: 2 -1
