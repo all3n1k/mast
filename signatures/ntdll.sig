@@ -22,6 +22,7 @@ NtAllocateVirtualMemory     status(handle,ptr,u64,ptr,u32,u32) implemented
 NtFreeVirtualMemory         status(handle,ptr,ptr,u32) implemented
 NtQueryVirtualMemory        status(handle,ptr,u32,ptr,u64,ptr) partial
 NtCreateEvent               status(ptr,u32,ptr,u32,u32) implemented
+NtOpenEvent                 status(ptr,u32,ptr) implemented wdm
 NtSetEvent                  status(handle,ptr) implemented
 NtWaitForSingleObject       status(handle,u32,ptr) implemented
 NtCreateKey                 status(ptr,u32,ptr,u32,ptr,u32,ptr) partial wdm
@@ -48,11 +49,13 @@ NtResetEvent                status(handle,ptr) implemented -
 NtClearEvent                status(handle) implemented -
 NtPulseEvent                status(handle,ptr) implemented -
 NtCreateMutant              status(ptr,u32,ptr,u32) implemented -
+NtOpenMutant                status(ptr,u32,ptr) implemented -
 NtReleaseMutant             status(handle,ptr) implemented -
 NtCreateKeyedEvent          status(ptr,u32,ptr,u32) partial -
 NtWaitForKeyedEvent         status(handle,ptr,u32,ptr) partial -
 NtReleaseKeyedEvent         status(handle,ptr,u32,ptr) partial -
 NtCreateSemaphore           status(ptr,u32,ptr,u32,u32) implemented -
+NtOpenSemaphore             status(ptr,u32,ptr) implemented -
 NtReleaseSemaphore          status(handle,u32,ptr) implemented -
 NtWaitForMultipleObjects    status(u32,ptr,u32,u32,ptr) implemented -
 NtDelayExecution            status(u32,ptr) implemented -

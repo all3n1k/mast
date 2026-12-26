@@ -10,6 +10,19 @@ a program: 0, error 2
   extra: 5 bytes, date 5d94 time 6440 attributes 20 folder 2
   extra is done: 5 bytes, 05c79410
 copied: 1, error 0 0
+at 0: 0, stands at 0
+at 256: 0, stands at 256
+at 512: 1, stands at 512
+at 768: 0, stands at 768
+  cabinet: next '' disk '' set 4660 number 0
+  hello: 23 bytes, date 5d94 time 6440 attributes 20 folder 0
+  hello is done: 23 bytes, c9db2e2c
+  long: 250890 bytes, date 5d94 time 6440 attributes 20 folder 0
+  odd: 70001 bytes, date 5d94 time 6440 attributes 20 folder 1
+  odd is done: 70001 bytes, 12a02b10
+  extra: 5 bytes, date 5d94 time 6440 attributes 20 folder 2
+  extra is done: 5 bytes, 05c79410
+copied: 1, error 0 0
   cabinet: next '' disk '' set 4660 number 0
   hello: 23 bytes, date 5d94 time 6440 attributes 20 folder 0
 stopped: 0, error 11 1

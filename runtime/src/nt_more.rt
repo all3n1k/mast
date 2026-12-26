@@ -122,7 +122,8 @@ pub fn NtQueryObject<S: Sys>(s: &S, h: u64, class: u64, to: u64, room: u64, got:
                 }
                 _ => {
                     let name = Wide { at: peek(o + object::NAME), count: peek(o + object::NAME + 8) };
-                    if name.count != 0 { b.ascii(b"\\Sessions\\1\\BaseNamedObjects\\"); b.wide(name); }
+                    if name.starts(b"Global\\") { b.ascii(b"\\BaseNamedObjects\\"); b.wide(name.from(7)); }
+                    else if name.count != 0 { b.ascii(b"\\Sessions\\1\\BaseNamedObjects\\"); b.wide(name); }
                 }
             }
             give_text(s, b.done(), 16, to, room, got)
@@ -291,6 +292,11 @@ fn expanded<S: Sys>(s: &S, block: u64, w: Wide) -> Result<Wide, Fault> {
 
 // Sections.
 
+/// The full name of a section. One in another folder of objects than the usual two goes by what is after the last bar.
+fn of_section<S: Sys>(s: &S, name: Wide) -> Wide {
+    let n = object::full_name(s, name);
+    if n.get(0) == 92 { n.from(n.after_last(92)) } else { n }
+}
 /// NtCreateSection: as CreateFileMapping. Partial: SEC_RESERVE's pages are there from the start.
 pub fn NtCreateSection<S: Sys>(s: &S, out: u64, access: u64, attributes: u64, limit: u64, protect: u64, kind: u64, file: u64) -> Answer {
     // PAGE_EXECUTE, which only this service takes and CreateFileMapping doesn't: a view of it may be read as well here.
@@ -298,8 +304,7 @@ pub fn NtCreateSection<S: Sys>(s: &S, out: u64, access: u64, attributes: u64, li
     s.span(out, 8, WRITE)?;
     let size = if limit == 0 { 0 } else { s.r64(limit)? };
     let (name, _) = nt::object_name(s, attributes)?;
-    // `\BaseNamedObjects\name`, or with the session before it: the name is after the last bar.
-    let name = name.from(name.after_last(92));
+    let name = of_section(s, name);
     let h = if file == 0 { 0xFFFFFFFFFFFFFFFF } else { file };
     match k_base::new_section(s, h, (protect & 0xFF) | (kind & 0xFFFFFF00), size, name) {
         Ok((h, _)) => {
@@ -347,7 +352,7 @@ pub fn NtOpenSection<S: Sys>(s: &S, out: u64, access: u64, attributes: u64) -> A
             Err(e) => Ok(e),
         };
     }
-    let name = name.from(name.after_last(92));
+    let name = of_section(s, name);
     if name.count == 0 { return Ok(OBJECT_NAME_INVALID); }
     let before = crate::rtl::last_error(s);
     let h = k_base::open_section(s, name)?;

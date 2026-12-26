@@ -309,13 +309,16 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `NtMapViewOfSectionEx` | ntdll.dll, ntdll.dll | partial | `runtime/src/placeholders.rt` | no page of its own | – | Waits | Waits |
 | `ntohl` | ws2_32.dll | conformant | `runtime/src/winsock.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-ntohl) | 1 fields | Waits | Waits |
 | `ntohs` | ws2_32.dll | conformant | `runtime/src/winsock.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-ntohs) | 1 fields | Waits | Waits |
+| `NtOpenEvent` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ntopenevent) | – | Waits | Waits |
 | `NtOpenFile` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntopenfile) | – | Waits | Waits |
 | `NtOpenKey` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ntopenkey) | 2 fields | Waits | Waits |
 | `NtOpenKeyEx` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ntopenkeyex) | – | Waits | Waits |
+| `NtOpenMutant` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | no page of its own | – | Waits | Waits |
 | `NtOpenProcess` | ntdll.dll, ntdll.dll | partial | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/nf-ntddk-ntopenprocess) | – | Waits | Waits |
 | `NtOpenProcessToken` | ntdll.dll, ntdll.dll | partial | `runtime/src/token.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntopenprocesstoken) | – | Waits | Waits |
 | `NtOpenProcessTokenEx` | ntdll.dll, ntdll.dll | partial | `runtime/src/token.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntopenprocesstokenex) | – | Waits | Waits |
 | `NtOpenSection` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ntopensection) | – | Waits | Waits |
+| `NtOpenSemaphore` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | no page of its own | – | Waits | Waits |
 | `NtOpenThread` | ntdll.dll, ntdll.dll | partial | `runtime/src/thread_api.rt` | no page of its own | – | Waits | Waits |
 | `NtOpenThreadToken` | ntdll.dll, ntdll.dll | implemented | `runtime/src/token.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntopenthreadtoken) | – | Waits | Waits |
 | `NtOpenThreadTokenEx` | ntdll.dll, ntdll.dll | implemented | `runtime/src/token.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntopenthreadtokenex) | – | Waits | Waits |

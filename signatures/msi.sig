@@ -84,6 +84,10 @@ MsiGetFeatureCostW u32(u32,wstr,u32,u32,ptr) @54 implemented
 MsiGetFeatureCostA u32(u32,str,u32,u32,ptr) @53 implemented
 MsiGetFeatureInfoW u32(u32,wstr,ptr,ptr,ptr,ptr,ptr) @56 implemented
 MsiGetFeatureInfoA u32(u32,str,ptr,ptr,ptr,ptr,ptr) @55 implemented
+MsiSetFeatureAttributesW u32(u32,wstr,u32) @207 implemented
+MsiSetFeatureAttributesA u32(u32,str,u32) @206 implemented
+MsiEnumComponentCostsW u32(u32,wstr,u32,i32,ptr,ptr,ptr,ptr) @221 implemented
+MsiEnumComponentCostsA u32(u32,str,u32,i32,ptr,ptr,ptr,ptr) @220 implemented
 MsiGetProductPropertyW u32(u32,wstr,ptr,ptr) @72 implemented
 MsiGetProductPropertyA u32(u32,str,ptr,ptr) @71 implemented
 MsiOpenPackageW u32(wstr,ptr) @94 implemented

@@ -12,7 +12,7 @@ use crate::controls::{self, ACCENT};
 use crate::effects::*;
 use crate::state::*;
 use crate::look::{self, color};
-use crate::own::{Wide, copy, give_back, keep};
+use crate::own::{Wide, copy, fill, give_back, keep};
 use crate::region::Rect;
 use crate::window::{self, handle, record, W_STYLE, W_STATE, WS_DISABLED, WS_VSCROLL, WS_HSCROLL};
 
@@ -50,7 +50,12 @@ const E_RT: u64 = 232;
 const E_RR: u64 = 240;
 const E_RB: u64 = 248;
 const E_GOAL_X: u64 = 256;
-const E_SIZE: u64 = 272;
+/// What a control that is made of this one keeps, see `netaddress`.
+const E_OWN: u64 = 264;
+/// The balloon tip that is shown, or was: a window, and whether it is there now.
+const E_TIP: u64 = 272;
+const E_TIP_SHOWN: u64 = 280;
+const E_SIZE: u64 = 288;
 
 // E_FLAGS.
 const F_FOCUS: u64 = 1;
@@ -127,6 +132,58 @@ pub fn gone<S: Sys>(_s: &S, w: u64) {
     if peek(e + E_CUE) != 0 { give_back(peek(e + E_CUE)); }
     give_back(e);
     poke(w + W_STATE, 0);
+}
+
+/// For a control that is made of this one: its text, and a number of its own.
+pub fn said(w: u64) -> Wide { text(state(w)) }
+pub fn own(w: u64) -> u64 { peek(state(w) + E_OWN) }
+pub fn set_own(w: u64, n: u64) { poke(state(w) + E_OWN, n); }
+
+// The balloon tip: a tooltip of the control's that points at it till the text changes, the focus goes or the program hides it.
+
+fn tool<S: Sys>(s: &S, w: u64, words: u64) -> u64 {
+    // TTTOOLINFOW: cbSize 0, uFlags 4 with TTF_TRACK and TTF_ABSOLUTE, hwnd 8, uId 16, lpszText 48.
+    let ti = window::room(s, 72);
+    fill(ti, 0, 72);
+    poke32(ti, 72);
+    poke32(ti + 4, 0xA0);
+    poke(ti + 8, handle(w));
+    poke(ti + 16, 1);
+    poke(ti + 48, words);
+    ti
+}
+pub fn balloon<S: Sys>(s: &S, w: u64, title: Wide, words: Wide, icon: u64) -> Answer {
+    if words.count == 0 && title.count == 0 { return Ok(0); }
+    let mark = window::room_mark(s);
+    let mut tip = peek(state(w) + E_TIP);
+    if record(s, tip) == 0 {
+        let name = window::room_text(s, crate::own::ascii(s, b"tooltips_class32"), false);
+        // WS_POPUP with TTS_ALWAYSTIP, TTS_NOPREFIX and TTS_BALLOON.
+        tip = window::CreateWindowExW(s, 8, name, 0, 0x80000000 | 0x43, 0x80000000, 0x80000000, 0x80000000, 0x80000000, handle(w), 0, peek(w + window::W_INSTANCE), 0).unwrap_or(0);
+        if tip == 0 || state(w) == 0 { window::room_back(s, mark); return Ok(0); }
+        poke(state(w) + E_TIP, tip);
+        let empty = window::room_text(s, Wide { at: 0, count: 0 }, false);
+        let ti = tool(s, w, empty);
+        let _ = window::SendMessageW(s, tip, 0x432, 0, ti);
+        let _ = window::SendMessageW(s, tip, 0x418, 0, 300);
+    }
+    let head = window::room_text(s, title, false);
+    let _ = window::SendMessageW(s, tip, 0x421, icon & 0xFFFFFFFF, head);
+    let words = window::room_text(s, words, false);
+    let ti = tool(s, w, words);
+    let _ = window::SendMessageW(s, tip, 0x439, 0, ti);
+    let (x, y) = window::client_origin(s, w);
+    let c = window::client_rect(w);
+    let _ = window::SendMessageW(s, tip, 0x412, 0, ((x + 8) as u64) & 0xFFFF | (((y + c.height()) as u64) & 0xFFFF) << 16);
+    let _ = window::SendMessageW(s, tip, 0x411, 1, ti);
+    window::room_back(s, mark);
+    if state(w) != 0 { poke(state(w) + E_TIP_SHOWN, 1); }
+    Ok(1)
+}
+fn no_balloon<S: Sys>(s: &S, e: u64) {
+    if peek(e + E_TIP_SHOWN) == 0 { return; }
+    poke(e + E_TIP_SHOWN, 0);
+    if record(s, peek(e + E_TIP)) != 0 { let _ = window::SendMessageW(s, peek(e + E_TIP), 0x411, 0, 0); }
 }
 
 // The buffer.
@@ -470,6 +527,7 @@ fn widest<S: Sys>(s: &S, w: u64, e: u64) -> i64 {
 /// After the text changed: the lines made again, the caret shown, EN_UPDATE before the drawing and EN_CHANGE
 /// after.
 fn changed<S: Sys>(s: &S, w: u64, e: u64, notify: bool) -> Result<(), Fault> {
+    no_balloon(s, e);
     layout(s, w, e);
     poke(e + E_MODIFIED, 1);
     if notify { controls::notify(s, w, EN_UPDATE)?; }
@@ -827,6 +885,7 @@ pub fn proc<S: Sys>(s: &S, h: u64, message: u64, wp: u64, lp: u64) -> Answer {
     let e = state(w);
     if e == 0 { return crate::defproc::def(s, h, message, wp, lp, false); }
     match message {
+        0x02 => { no_balloon(s, e); Ok(0) }
         0x01 => {
             // WS_EX_CLIENTEDGE or WS_BORDER asks for margins of the font's.
             layout(s, w, e);
@@ -881,6 +940,7 @@ pub fn proc<S: Sys>(s: &S, h: u64, message: u64, wp: u64, lp: u64) -> Answer {
         }
         0x08 => {
             poke(e + E_FLAGS, peek(e + E_FLAGS) & !(F_FOCUS | F_SELECTING));
+            no_balloon(s, e);
             let _ = crate::caret::DestroyCaret(s);
             redraw(s, w);
             controls::notify(s, w, EN_KILLFOCUS)?;
@@ -1145,7 +1205,15 @@ pub fn proc<S: Sys>(s: &S, h: u64, message: u64, wp: u64, lp: u64) -> Answer {
             let _ = window::give_text(s, wp, lp, Wide { at: peek(e + E_CUE), count: peek(e + E_CUE_COUNT) }, false)?;
             Ok(1)
         }
-        0x1503 | 0x1504 => Ok(0),
+        // EM_SHOWBALLOONTIP: EDITBALLOONTIP's cbStruct 0, pszTitle 8, pszText 16, ttiIcon 24. And EM_HIDEBALLOONTIP.
+        0x1503 => {
+            if lp == 0 || s.r32(lp)? != 32 { return Ok(0); }
+            let (title, words) = (s.r64(lp + 8)?, s.r64(lp + 16)?);
+            let title = if title == 0 { Wide { at: 0, count: 0 } } else { s.wide(title)? };
+            let words = if words == 0 { Wide { at: 0, count: 0 } } else { s.wide(words)? };
+            balloon(s, w, title, words, s.r32(lp + 24)?)
+        }
+        0x1504 => { let was = peek(e + E_TIP_SHOWN); no_balloon(s, e); Ok(was) }
         _ => crate::defproc::def(s, h, message, wp, lp, false),
     }
 }

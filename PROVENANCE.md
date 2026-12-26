@@ -34,17 +34,17 @@ The functions by their first letter. `Other` has the names that begin with a sig
 | [**F**](docs/provenance/f.md) | 234 | 0 | 132 | 41 | 61 | 48 |
 | [**G**](docs/provenance/g.md) | 996 | 0 | 722 | 140 | 134 | 77 |
 | [**H**](docs/provenance/h.md) | 35 | 2 | 12 | 12 | 9 | 7 |
-| [**I**](docs/provenance/i.md) | 461 | 2 | 325 | 38 | 96 | 29 |
+| [**I**](docs/provenance/i.md) | 462 | 2 | 326 | 38 | 96 | 29 |
 | [**J**](docs/provenance/j.md) | 12 | 0 | 3 | 4 | 5 | 0 |
 | [**K**](docs/provenance/k.md) | 33 | 0 | 15 | 11 | 7 | 0 |
 | [**L**](docs/provenance/l.md) | 415 | 0 | 104 | 63 | 248 | 27 |
-| [**M**](docs/provenance/m.md) | 1,688 | 0 | 1,419 | 228 | 41 | 18 |
-| [**N**](docs/provenance/n.md) | 370 | 2 | 106 | 77 | 185 | 16 |
+| [**M**](docs/provenance/m.md) | 1,693 | 0 | 1,424 | 228 | 41 | 18 |
+| [**N**](docs/provenance/n.md) | 373 | 2 | 109 | 77 | 185 | 16 |
 | [**O**](docs/provenance/o.md) | 177 | 0 | 86 | 36 | 55 | 3 |
 | [**P**](docs/provenance/p.md) | 568 | 0 | 314 | 68 | 186 | 4 |
 | [**Q**](docs/provenance/q.md) | 63 | 0 | 34 | 13 | 16 | 3 |
 | [**R**](docs/provenance/r.md) | 589 | 0 | 427 | 107 | 55 | 54 |
-| [**S**](docs/provenance/s.md) | 1,303 | 0 | 715 | 227 | 361 | 56 |
+| [**S**](docs/provenance/s.md) | 1,303 | 0 | 716 | 226 | 361 | 57 |
 | [**T**](docs/provenance/t.md) | 112 | 0 | 75 | 15 | 22 | 15 |
 | [**U**](docs/provenance/u.md) | 125 | 0 | 88 | 19 | 18 | 2 |
 | [**V**](docs/provenance/v.md) | 409 | 0 | 370 | 37 | 2 | 6 |
@@ -53,7 +53,7 @@ The functions by their first letter. `Other` has the names that begin with a sig
 | [**Y**](docs/provenance/y.md) | 1 | 0 | 1 | 0 | 0 | 0 |
 | [**Z**](docs/provenance/z.md) | 1 | 0 | 1 | 0 | 0 | 0 |
 | [**Other**](docs/provenance/other.md) | 835 | 1 | 495 | 339 | 0 | 96 |
-| **All** | **10,967** | **14** | **6,867** | **1,949** | **2,137** | **572** |
+| **All** | **10,976** | **14** | **6,877** | **1,948** | **2,137** | **573** |
 
 <!-- rows end -->
 
@@ -93,6 +93,9 @@ What programs rely on and no page tells. All of it is part of the review.
   fact too: 7-Zip imports them by number. Microsoft Learn doesn't give them, so they were written by a language model,
   and are checked by what 7-Zip does with them: its command line in the corpus and its File Manager in the exit
   test. They are part of the review.
+- The numbers of the network address control's messages, NCM_GETADDRESS to NCM_DISPLAYERRORTIP, and the order of NC_ADDRESS are in
+  mingw-w64's header; Microsoft's pages name them. The page of NCM_GETADDRESS gives errors as Win32 codes for a result that is an
+  HRESULT: Mast answers with the HRESULT of each, so that programs that ask FAILED and those that ask for S_OK both see them.
 - The ordinals of msi.dll come from a published table of its exports. The layouts of a package's and a cabinet's signature have
   no page; they were written by a language model and are confirmed by Microsoft's own signatures, which Mast finds valid.
 - The numbers and structures of SetupAPI's file queues, advpack's flags, and the interface ids, orders of methods and flags of

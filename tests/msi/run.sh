@@ -16,7 +16,7 @@ bad() { echo "$1: FAILED${2:+, $2}"; failed=$((failed + 1)); }
 for kind in x86_64 i686; do
   entry=DllMainCRTStartup
   [ $kind = x86_64 ] || entry=_DllMainCRTStartup@12
-  $kind-w64-mingw32-gcc -shared -O1 -Wall -fno-builtin -nostdlib -Wl,-e,$entry -Wl,--kill-at "$here/actions.c" -o "$out/actions-$kind.dll" -lmsi -luser32 -lkernel32
+  $kind-w64-mingw32-gcc -shared -O1 -Wall -fno-builtin -nostdlib -Wl,-e,$entry -Wl,--kill-at "$here/actions.c" -o "$out/actions-$kind.dll" -lmsi -luser32 -ladvapi32 -lkernel32
   $kind-w64-mingw32-gcc -O1 -Wall "$here/check.c" -o "$out/check-$kind.exe" -lmsi
   $kind-w64-mingw32-gcc -O1 -Wall -Wno-unknown-pragmas "$here/cabinets.c" -o "$out/cabinets-$kind.exe" -lcabinet -lrstrtmgr
 done
@@ -37,7 +37,7 @@ export MAST_CONTAINERS="$out/opened"
 code=0
 timeout 60 "$mast" run "$out/one.msi" /qn GREETING=opened '/l*v' 'C:\log.txt' > "$out/opened.out" 2>&1 || code=$?
 box=$(echo "$out"/opened/*/)
-if [ $code = 0 ] && cmp -s <(printf 'Hello from a package.\r\n') "$box/Program Files/Small Product/hello.txt" && [ "$(cat "$box/Program Files/Small Product/later32.txt")" = "32 1 {00010001-1111-4222-8333-444455556666}" ] \
+if [ $code = 0 ] && cmp -s <(printf 'Hello from a package.\r\n') "$box/Program Files/Small Product/hello.txt" && [ "$(cat "$box/Program Files/Small Product/later32.txt")" = "32 1 1 {00010001-1111-4222-8333-444455556666}" ] \
   && iconv -f utf-16 -t utf-8 "$box/log.txt" | grep -q "An action says Small Product by MetalSharp, 32 bits"; then echo "msiexec /qn: ok"; else bad "msiexec /qn" "exit code $code"; fi
 code=0
 timeout 60 "$mast" run "$out/one.msi" /x '{00010001-1111-4222-8333-444455556666}' /qn > "$out/removed.out" 2>&1 || code=$?

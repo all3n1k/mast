@@ -22,6 +22,40 @@ static wchar_t self[MAX_PATH];
 #define CHECK(c) do { if (!(c)) { printf("  failed: %s, line %d, error %lu\n", #c, __LINE__, GetLastError()); failures++; return; } } while (0)
 
 // The child's parts.
+/// FileModeInformation, 16: FILE_SYNCHRONOUS_IO_NONALERT 0x20 is in it unless requests on the handle may go on after the call.
+static ULONG mode_of(HANDLE h) {
+    IO_STATUS_BLOCK io;
+    ULONG mode = 0xFFFF;
+    return NtQueryInformationFile(h, &io, &mode, sizeof mode, (FILE_INFORMATION_CLASS)16) ? 0xFFFF : mode & 0x30;
+}
+/// ncrypt's functions by their names, as this program needs them in two processes.
+typedef ULONG_PTR Key;
+static LONG (WINAPI *open_provider)(Key *, LPCWSTR, DWORD), (WINAPI *open_key)(Key, Key *, LPCWSTR, DWORD, DWORD), (WINAPI *make_key)(Key, Key *, LPCWSTR, LPCWSTR, DWORD, DWORD),
+    (WINAPI *finish_key)(Key, DWORD), (WINAPI *delete_key)(Key, DWORD), (WINAPI *free_key)(Key), (WINAPI *export_key)(Key, Key, LPCWSTR, void *, BYTE *, DWORD, DWORD *, DWORD),
+    (WINAPI *sign_hash)(Key, void *, BYTE *, DWORD, BYTE *, DWORD, DWORD *, DWORD), (WINAPI *verify)(Key, void *, BYTE *, DWORD, BYTE *, DWORD, DWORD);
+static Key provider(void) {
+    HMODULE m = LoadLibraryA("ncrypt.dll");
+    Key p = 0;
+    open_provider = (void *)GetProcAddress(m, "NCryptOpenStorageProvider"); open_key = (void *)GetProcAddress(m, "NCryptOpenKey"); make_key = (void *)GetProcAddress(m, "NCryptCreatePersistedKey");
+    finish_key = (void *)GetProcAddress(m, "NCryptFinalizeKey"); delete_key = (void *)GetProcAddress(m, "NCryptDeleteKey"); free_key = (void *)GetProcAddress(m, "NCryptFreeObject");
+    export_key = (void *)GetProcAddress(m, "NCryptExportKey"); sign_hash = (void *)GetProcAddress(m, "NCryptSignHash"); verify = (void *)GetProcAddress(m, "NCryptVerifySignature");
+    return open_provider(&p, L"Microsoft Software Key Storage Provider", 0) ? 0 : p;
+}
+static BYTE digest[32] = "thirty-two bytes that are signed";
+/// In the child: the parent's key by its name, its public half and what it signs, in hexadecimal digits.
+static int named_key(const char *how) {
+    Key p = provider(), k = 0;
+    BYTE b[72 + 64];
+    DWORD n = 0, m = 0;
+    LONG r = open_key(p, &k, L"Mast's Test/Key", 0, !strcmp(how, "machine") ? 0x20 : 0);
+    if (r) { printf("%lx", r); fflush(stdout); return 1; }
+    if (export_key(k, 0, L"ECCPUBLICBLOB", NULL, b, 72, &n, 0) || n != 72 || sign_hash(k, NULL, digest, 32, b + 72, 64, &m, 0) || m != 64) return 2;
+    for (int i = 0; i < 136; i++) printf("%02x", b[i]);
+    fflush(stdout);
+    if (!strcmp(how, "delete")) delete_key(k, 0); else free_key(k);
+    return 0;
+}
+
 static int child(int argc, char **argv) {
     const char *what = argv[2];
     if (!strcmp(what, "exit")) return atoi(argv[3]);
@@ -63,6 +97,15 @@ static int child(int argc, char **argv) {
         DWORD n;
         return WriteFile(h, "inherited", 9, &n, NULL) ? 0 : 2;
     }
+    if (!strcmp(what, "modes")) {
+        // Each handle's FILE_MODE_INFORMATION, and which process serves the pipe.
+        for (int i = 4; i < argc; i++) printf("%lx ", mode_of((HANDLE)(ULONG_PTR)strtoull(argv[i], NULL, 10)));
+        ULONG id = 0;
+        printf("%d", GetNamedPipeServerProcessId((HANDLE)(ULONG_PTR)strtoull(argv[4], NULL, 10), &id) && id == strtoul(argv[3], NULL, 10));
+        fflush(stdout);
+        return 0;
+    }
+    if (!strcmp(what, "key")) return named_key(argv[3]);
     if (!strcmp(what, "temp")) {
         // What the parent wrote in the temporary folder is there, and what this writes is there for the parent.
         wchar_t folder[MAX_PATH], from[MAX_PATH], to[MAX_PATH];
@@ -157,6 +200,19 @@ static int child(int argc, char **argv) {
         LONG before = -1;
         if (ReleaseSemaphore(sem, 6, &before) || GetLastError() != ERROR_TOO_MANY_POSTS) return 238;
         ExitProcess(0);
+    }
+    if (!strcmp(what, "places")) {
+        // The machine's event is signalled and the session's isn't; the sections' first bytes are G and L.
+        HANDLE g = OpenEventA(SYNCHRONIZE, FALSE, "Global\\MastPlace"), l = OpenEventA(SYNCHRONIZE, FALSE, "MastPlace"), m = OpenEventA(SYNCHRONIZE, FALSE, "Local\\MastPlace");
+        if (!g || !l || !m) return 1;
+        if (WaitForSingleObject(g, 0) != WAIT_OBJECT_0 || WaitForSingleObject(l, 0) != WAIT_TIMEOUT || WaitForSingleObject(m, 0) != WAIT_TIMEOUT) return 2;
+        const char *names[] = { "Global\\MastPlaceMap", "MastPlaceMap", "Local\\MastPlaceMap" };
+        for (int i = 0; i < 3; i++) {
+            HANDLE h = OpenFileMappingA(FILE_MAP_READ, FALSE, names[i]);
+            char *v = h ? MapViewOfFile(h, FILE_MAP_READ, 0, 0, 0) : NULL;
+            if (!v || *v != (i ? 'L' : 'G')) return 3 + i;
+        }
+        return 0;
     }
     if (!strcmp(what, "parent")) {
         // The one that started it waits for it, so it runs.
@@ -344,6 +400,73 @@ static void inherited(void) {
     CloseHandle(r);
 }
 
+/// Whether a handle was opened for requests that go on after the call is said truly, by the process that inherits it too.
+static void modes(void) {
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    HANDLE s[2], c[2], f[2];
+    for (int i = 0; i < 2; i++) {
+        DWORD flag = i ? 0 : FILE_FLAG_OVERLAPPED;
+        wchar_t name[64];
+        swprintf(name, 64, L"\\\\.\\pipe\\mode %lu %d", GetCurrentProcessId(), i);
+        s[i] = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | flag, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, NULL);
+        c[i] = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, &sa, OPEN_EXISTING, flag, NULL);
+        f[i] = CreateFileW(self, GENERIC_READ, FILE_SHARE_READ, &sa, OPEN_EXISTING, flag, NULL);
+        CHECK(s[i] != INVALID_HANDLE_VALUE && c[i] != INVALID_HANDLE_VALUE && f[i] != INVALID_HANDLE_VALUE);
+        ULONG want = i ? 0x20 : 0;
+        CHECK(mode_of(s[i]) == want); CHECK(mode_of(c[i]) == want); CHECK(mode_of(f[i]) == want);
+    }
+    HANDLE r, w;
+    CHECK(CreatePipe(&r, &w, NULL, 0) && mode_of(r) == 0x20 && mode_of(w) == 0x20);
+    CloseHandle(r); CloseHandle(w);
+    wchar_t rest[160];
+    char said[64];
+    DWORD code = 9;
+    swprintf(rest, 160, L"modes %lu %llu %llu %llu %llu", GetCurrentProcessId(), (ULONGLONG)(ULONG_PTR)c[0], (ULONGLONG)(ULONG_PTR)c[1], (ULONGLONG)(ULONG_PTR)f[0], (ULONGLONG)(ULONG_PTR)f[1]);
+    output(rest, NULL, NULL, said, sizeof said, &code);
+    CHECK(code == 0);
+    if (strcmp(said, "0 20 0 20 1")) { printf("  the child says %s\n", said); failures++; }
+    for (int i = 0; i < 2; i++) { CloseHandle(s[i]); CloseHandle(c[i]); CloseHandle(f[i]); }
+}
+static int nibble(char c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
+/// A key with a name stays when its handles are closed, for other processes and later ones, until one deletes it.
+static void named_keys(void) {
+    const wchar_t *name = L"Mast's Test/Key";
+    Key p = provider(), k = 0, k2 = 0;
+    CHECK(p != 0);
+    if (!p) return;
+    if (!open_key(p, &k, name, 0, 0)) delete_key(k, 0);
+    CHECK((DWORD)open_key(p, &k, name, 0, 0) == 0x80090016);
+    CHECK(!make_key(p, &k, L"ECDSA_P256", name, 0, 0));
+    // It is there from NCryptFinalizeKey on.
+    CHECK((DWORD)open_key(p, &k2, name, 0, 0) == 0x80090016);
+    CHECK(!make_key(p, &k2, L"ECDSA_P256", name, 0, 0));
+    CHECK(!finish_key(k, 0));
+    CHECK((DWORD)finish_key(k2, 0) == 0x8009000F);
+    free_key(k2);
+    CHECK((DWORD)make_key(p, &k2, L"ECDSA_P256", name, 0, 0) == 0x8009000F);
+    BYTE b[72], theirs[136];
+    DWORD n = 0, code = 9;
+    char said[400];
+    CHECK(!export_key(k, 0, L"ECCPUBLICBLOB", NULL, b, 72, &n, 0) && n == 72);
+    for (int i = 0; i < 2; i++) {
+        CHECK(output(i ? L"key delete" : L"key user", NULL, NULL, said, sizeof said, &code) == 272 && code == 0);
+        for (int j = 0; j < 136; j++) theirs[j] = (BYTE)(nibble(said[2 * j]) << 4 | nibble(said[2 * j + 1]));
+        CHECK(!memcmp(theirs, b, 72));
+        CHECK(!verify(k, NULL, digest, 32, theirs + 72, 64, 0));
+    }
+    free_key(k);
+    CHECK(output(L"key user", NULL, NULL, said, sizeof said, &code) && code == 1 && !strcmp(said, "80090016"));
+    // The machine's keys are others than the user's, and NCRYPT_OVERWRITE_KEY_FLAG puts one in another's place.
+    CHECK(!make_key(p, &k, L"ECDSA_P256", name, 0, 0x20 | 0x80) && !finish_key(k, 0));
+    CHECK((DWORD)open_key(p, &k2, name, 0, 0) == 0x80090016);
+    CHECK(!make_key(p, &k2, L"ECDSA_P256", name, 0, 0x20 | 0x80) && !finish_key(k2, 0));
+    CHECK(!export_key(k2, 0, L"ECCPUBLICBLOB", NULL, b, 72, &n, 0));
+    CHECK(output(L"key machine", NULL, NULL, said, sizeof said, &code) == 272 && code == 0);
+    for (int j = 0; j < 72; j++) if ((nibble(said[2 * j]) << 4 | nibble(said[2 * j + 1])) != b[j]) { printf("  another key than the last\n"); failures++; break; }
+    free_key(k);
+    CHECK(!delete_key(k2, 0));
+    free_key(p);
+}
 static void handle_lists(void) {
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     HANDLE r, w, r2, w2;
@@ -779,6 +902,47 @@ static void shared_objects(void) {
     CHECK(!OpenEventA(SYNCHRONIZE, FALSE, "MastTestEvent") && GetLastError() == ERROR_FILE_NOT_FOUND);
 }
 
+// `Global\name` is an object of the machine's, `name` and `Local\name` one of the session's: a program may have both.
+static void places(void) {
+    const char *names[] = { "Global\\MastPlace", "MastPlace", "Local\\MastPlace" };
+    HANDLE all[7][3];
+    for (int kind = 0; kind < 7; kind++) for (int i = 0; i < 3; i++) {
+        char name[64];
+        snprintf(name, sizeof name, "%s%s", names[i], (const char *[]) { "", "Mutex", "Sem", "Timer", "Map", "Job", "Wide" }[kind]);
+        wchar_t wide[64];
+        swprintf(wide, 64, L"%hs", name);
+        SetLastError(0);
+        all[kind][i] = kind == 0 ? CreateEventA(NULL, TRUE, i == 0, name) : kind == 1 ? CreateMutexA(NULL, TRUE, name) : kind == 2 ? CreateSemaphoreA(NULL, 0, 1, name) : kind == 3 ? CreateWaitableTimerA(NULL, TRUE, name)
+            : kind == 4 ? CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, name) : kind == 5 ? CreateJobObjectA(NULL, name) : CreateMutexW(NULL, FALSE, wide);
+        CHECK(all[kind][i] && GetLastError() == (i == 2 ? ERROR_ALREADY_EXISTS : 0));
+    }
+    for (int i = 0; i < 2; i++) { char *v = MapViewOfFile(all[4][i], FILE_MAP_WRITE, 0, 0, 0); CHECK(v); *v = i ? 'L' : 'G'; UnmapViewOfFile(v); }
+    // What NtOpenEvent calls them.
+    NTSTATUS (WINAPI *open)(HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtOpenEvent");
+    const wchar_t *full[] = { L"\\BaseNamedObjects\\MastPlace", L"\\Sessions\\1\\BaseNamedObjects\\MastPlace" };
+    for (int i = 0; i < 2; i++) {
+        UNICODE_STRING n = { (USHORT)(2 * wcslen(full[i])), (USHORT)(2 * wcslen(full[i]) + 2), (wchar_t *)full[i] };
+        OBJECT_ATTRIBUTES at = { .Length = sizeof at, .ObjectName = &n };
+        HANDLE h;
+        CHECK(open(&h, SYNCHRONIZE, &at) == 0);
+        CHECK(WaitForSingleObject(h, 0) == (i ? WAIT_TIMEOUT : WAIT_OBJECT_0));
+        CloseHandle(h);
+    }
+    PROCESS_INFORMATION pi;
+    CHECK(start(L"places", 0, NULL, FALSE, NULL, NULL, &pi));
+    DWORD code = finish(&pi);
+    if (code) printf("  the other process: %lu\n", code);
+    CHECK(code == 0);
+    // One of the two ends without the other.
+    CloseHandle(all[0][1]); CloseHandle(all[0][2]);
+    CHECK(!OpenEventA(SYNCHRONIZE, FALSE, "MastPlace") && GetLastError() == ERROR_FILE_NOT_FOUND);
+    HANDLE h = OpenEventA(SYNCHRONIZE, FALSE, "Global\\MastPlace");
+    CHECK(h);
+    CloseHandle(h);
+    for (int kind = 0; kind < 7; kind++) for (int i = kind ? 0 : 3; i < 3; i++) CloseHandle(all[kind][i]);
+    CloseHandle(all[0][0]);
+}
+
 static DWORD grandchild(void) {
     PROCESS_INFORMATION pi;
     if (!start(L"spawner", 0, NULL, FALSE, NULL, NULL, &pi)) return 0;
@@ -1029,10 +1193,10 @@ static void registry_news(void) {
 
 static struct { const char *name; void (*run)(void); } checks[] = {
     { "exit_codes", exit_codes }, { "pipes", pipes }, { "environments", environments }, { "folders", folders },
-    { "arguments", arguments }, { "inherited", inherited }, { "handle_lists", handle_lists },
+    { "arguments", arguments }, { "inherited", inherited }, { "modes", modes }, { "named_keys", named_keys }, { "handle_lists", handle_lists },
     { "termination", termination }, { "suspended", suspended }, { "temporary", temporary }, { "missing", missing }, { "many", many },
     { "crt_spawn", crt_spawn }, { "shell", shell }, { "shell_names", shell_names },
-    { "named_pipes", named_pipes }, { "pipe_overlapped", pipe_overlapped }, { "call_pipe", call_pipe }, { "sections", sections }, { "shared_objects", shared_objects }, { "peers", peers }, { "file_ex", file_ex }, { "writes", writes }, { "registry_news", registry_news },
+    { "named_pipes", named_pipes }, { "pipe_overlapped", pipe_overlapped }, { "call_pipe", call_pipe }, { "sections", sections }, { "shared_objects", shared_objects }, { "places", places }, { "peers", peers }, { "file_ex", file_ex }, { "writes", writes }, { "registry_news", registry_news },
 };
 
 int main(int argc, char **argv) {

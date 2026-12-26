@@ -376,6 +376,7 @@ BUTTON_IMAGELIST himl:handle margin:i32*4 uAlign:u32
 BUTTON_SPLITINFO mask:u32 himlGlyph:handle uSplitStyle:u32 size:i32*2
 NMBCHOTITEM hdr:NMHDR dwFlags:u32
 NMBCDROPDOWN hdr:NMHDR rcButton:i32*4
+NC_ADDRESS pAddrInfo:ptr PortNumber:u16 PrefixLength:u8
 EDITBALLOONTIP cbStruct:self pszTitle:ptr pszText:ptr ttiIcon:i32
 DRAGLISTINFO uNotification:u32 hWnd:handle ptCursor:i32*2
 NMLINK hdr:NMHDR item:u32*1070

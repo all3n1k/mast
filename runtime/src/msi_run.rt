@@ -58,7 +58,9 @@ pub const F_INSTALLED: u64 = 0;
 pub const F_ACTION: u64 = 8;
 pub const F_LEVEL: u64 = 16;
 pub const F_PARENT: u64 = 24;
-pub const F_SIZE: u64 = 32;
+/// Its attributes, as INSTALLFEATUREATTRIBUTE_: those of its row, till MsiSetFeatureAttributes gives it others.
+pub const F_ATTRIBUTES: u64 = 32;
+pub const F_SIZE: u64 = 40;
 // A component: how it is, what happens to it, whether its condition holds, and bits for the features that want it.
 pub const K_INSTALLED: u64 = 0;
 pub const K_ACTION: u64 = 8;
@@ -549,6 +551,12 @@ fn execute<S: Sys>(s: &S, x: u64) -> Answer {
 
 // Costs.
 
+/// The attributes of the table Feature as the functions have them: there following the parent is 2, favoring the source 1 and
+/// neither of them the local disk, and there is another bit between.
+fn attributes(row: u64) -> u64 {
+    let row = if row == NULL_INTEGER { 0 } else { row };
+    (if row & 3 == 0 { 1 } else { (row & 3) << 1 }) | (row & 12) << 1 | row & 32
+}
 fn cost_initialize<S: Sys>(s: &S, x: u64) {
     source_folder(s, x);
     if peek(x + X_FEATURES) != 0 { return; }
@@ -557,11 +565,12 @@ fn cost_initialize<S: Sys>(s: &S, x: u64) {
     let known = product::installed(s, code);
     let list = keep(F_SIZE * count(tf) + 8);
     poke(x + X_FEATURES, list);
-    let (cp, cl) = (column(s, tf, b"Feature_Parent"), column(s, tf, b"Level"));
+    let (cp, cl, ca) = (column(s, tf, b"Feature_Parent"), column(s, tf, b"Level"), column(s, tf, b"Attributes"));
     for i in 0..count(tf) {
         let (r, f) = (row(tf, i), list + F_SIZE * i);
         if r == 0 { continue; }
         poke(f + F_LEVEL, cell_number(r, cl));
+        poke(f + F_ATTRIBUTES, attributes(cell_number(r, ca)));
         poke(f + F_ACTION, NO_STATE);
         let state = if known { product::feature(s, code, cell_text(r, 0)) } else { NO_STATE };
         poke(f + F_INSTALLED, if state == NO_STATE { ABSENT } else { state });
@@ -695,11 +704,10 @@ fn select<S: Sys>(s: &S, x: u64) {
         }
     }
     // One that follows its parent is as that.
-    let ca = column(s, t, b"Attributes");
     for i in 0..n {
         let (r, f) = (row(t, i), list + F_SIZE * i);
         let p = peek(f + F_PARENT);
-        if r != 0 && p != 0 && cell_number(r, ca) & 2 != 0 && peek(f + F_LEVEL) != 0 { poke(f + F_ACTION, peek(list + F_SIZE * (p - 1) + F_ACTION)); }
+        if r != 0 && p != 0 && peek(f + F_ATTRIBUTES) & 4 != 0 && peek(f + F_LEVEL) != 0 { poke(f + F_ACTION, peek(list + F_SIZE * (p - 1) + F_ACTION)); }
     }
     apply(s, x);
     if everything_goes(s, x) { put_ascii(s, x, b"REMOVE", b"ALL"); }
@@ -994,10 +1002,45 @@ pub fn perform<S: Sys>(s: &S, a: &Ask) -> Result<Reply, Fault> {
             b.wide(cell_text(r, column(s, t, b"Title")));
             b.unit(0);
             b.wide(cell_text(r, column(s, t, b"Description")));
-            Reply { code: 0, n: cell_number(r, column(s, t, b"Attributes")) & 0x3F, m: 0, t: b.done(), r: 0 }
+            let list = peek(x + X_FEATURES);
+            let bits = if list != 0 { peek(list + F_SIZE * (place(x, t, a.t) - 1) + F_ATTRIBUTES) } else { attributes(cell_number(r, column(s, t, b"Attributes"))) };
+            Reply { code: 0, n: bits, m: 0, t: b.done(), r: 0 }
         }
+        // Between CostInitialize and CostFinalize.
+        msi::SET_FEATURE_ATTRIBUTES => {
+            let list = peek(x + X_FEATURES);
+            if list == 0 || peek(x + X_COSTED) != 0 { return Ok(said(msi::FAILED)); }
+            let i = place(x, table(s, x, b"Feature"), a.t);
+            if i == 0 { return Ok(said(1606)); }
+            poke(list + F_SIZE * (i - 1) + F_ATTRIBUTES, a.a & 0x3F);
+            said(0)
+        }
+        msi::COMPONENT_COSTS => component_costs(s, x, a.t, a.a & 0xFFFFFFFF, a.a >> 32),
         _ => said(msi::FAILED),
     })
+}
+/// MsiEnumComponentCosts: the drive that a component's files go to and what they take there, in units of 512 bytes. Without a
+/// component it is the installer's own part, the package that it keeps, on the drive of Windows.
+fn component_costs<S: Sys>(s: &S, x: u64, name: Wide, index: u64, state: u64) -> Reply {
+    if peek(x + X_COSTED) == 0 { return said(1626); }
+    let t = table(s, x, b"Component");
+    let r = if name.count == 0 { 0 } else { find(x, t, name) };
+    if name.count != 0 && r == 0 { return said(1607); }
+    if index != 0 { return said(259); }
+    if r == 0 {
+        let kept = match crate::k_files::found(s, db::path(peek(x + X_DB))) { Ok(f) => f.stat.size, Err(_) => 0 };
+        return Reply { code: 0, n: 0, m: (kept + 511) / 512, t: of(s, x, b"WindowsVolume").first(2), r: 0 };
+    }
+    let there = peek(peek(x + X_COMPONENTS) + K_SIZE * (place(x, t, name) - 1) + K_INSTALLED) == LOCAL;
+    let mut n = 0u64;
+    let files = table(s, x, b"File");
+    if files != 0 {
+        let mut j = db::find(files, 1, db::cell(r, 0), 0);
+        while j != 0 { n += (cell_number(db::row(files, j - 1), 3) + 511) / 512; j = db::find(files, 1, db::cell(r, 0), j); }
+    }
+    // What is put there takes room, and what goes gives it back.
+    let n = if state == LOCAL && !there { n } else if state == ABSENT && there { 0 - n } else { 0 };
+    Reply { code: 0, n: n & 0xFFFFFFFF, m: 0, t: get(x, cell_text(r, column(s, t, b"Directory_"))).first(2), r: 0 }
 }
 /// Chooses a feature's state, with its parents or its children, or all with the name ALL.
 pub fn set_feature<S: Sys>(s: &S, x: u64, name: Wide, state: u64) -> u64 {

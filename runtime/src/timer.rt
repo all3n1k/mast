@@ -181,14 +181,7 @@ pub fn NtCreateTimer<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64, kin
     if kind & 0xFFFFFFFF > 1 { return Ok(INVALID_PARAMETER_4); }
     nt::created(s, out, attributes, create(s, name, kind & 0xFFFFFFFF == 0))
 }
-pub fn NtOpenTimer<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64) -> Answer {
-    s.span(out, 8, WRITE)?;
-    let (name, _) = nt::object_name(s, attributes)?;
-    match object::named(s, name) {
-        Some(o) => if peek(o + TYPE) == TIMER { match nt::open_handle(s, o) { Ok(h) => { s.w64(out, nt::passed_on(s, attributes, h)?)?; Ok(SUCCESS) } Err(e) => Ok(e) } } else { Ok(OBJECT_TYPE_MISMATCH) },
-        None => Ok(OBJECT_NAME_NOT_FOUND),
-    }
-}
+pub fn NtOpenTimer<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64) -> Answer { nt::open_object(s, TIMER, out, attributes) }
 /// NtSetTimer: the state before goes to `before` if it isn't null. Its APC gets the context and the time.
 pub fn NtSetTimer<S: Sys>(s: &S, h: u64, due: u64, function: u64, context: u64, _resume: u64, period: u64, before: u64) -> Answer {
     let o = match timer_of(s, h) { Ok(o) => o, Err(e) => return Ok(e) };

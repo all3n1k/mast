@@ -85,10 +85,15 @@ pub const EXIT_CALL_ONWARD: u64 = 8;
 /// The same two for a conditional branch that is taken, which is TAKEN_BACK bytes before.
 pub const EXIT_TAKEN: u64 = 9;
 pub const EXIT_TAKEN_ONWARD: u64 = 10;
-pub const LAST_EXIT: u64 = EXIT_TAKEN_ONWARD;
+/// A call through a register or memory that didn't go anywhere yet, or that goes elsewhere now: the interpreter makes it, and
+/// `jit::called` looks where it went.
+pub const EXIT_FIRST: u64 = 11;
+/// The `bl` of such a call that goes where it went first, while that has no code. The guest's address is in T3.
+pub const EXIT_AGAIN: u64 = 12;
+pub const LAST_EXIT: u64 = EXIT_AGAIN;
 pub const PAST_SAFEPOINT: u64 = 8;
 /// Where a table of exits has that of `kind`. The first four are together, and the others after what `jit` has there.
-pub fn exit_slot(kind: u64) -> u64 { match kind { EXIT_STOP => 80, EXIT_CALL => 96, EXIT_RETURN => 104, EXIT_ONWARD => 112, EXIT_CALL_ONWARD => 120, EXIT_TAKEN => 136, EXIT_TAKEN_ONWARD => 144, _ => kind << 3 } }
+pub fn exit_slot(kind: u64) -> u64 { match kind { EXIT_STOP => 80, EXIT_CALL => 96, EXIT_RETURN => 104, EXIT_ONWARD => 112, EXIT_CALL_ONWARD => 120, EXIT_TAKEN => 136, EXIT_TAKEN_ONWARD => 144, EXIT_FIRST => 152, EXIT_AGAIN => 160, _ => kind << 3 } }
 
 /// Bits of the table of pages, as in `memory`, and the one that says that code in it was translated.
 const READ: u64 = 1;
@@ -262,6 +267,8 @@ pub struct T {
     /// The word that makes AT of one of the guest's registers, while nothing wants AT itself: accesses and checks go by that register.
     /// See `hold` and `bring_at`.
     at_held: u64,
+    /// When AT holds `host(base) + (host(index) << scale)` (64-bit), its `made_of` key; else 0.
+    at_key: u64,
     /// Whether the conditional jump that is next goes on in this block where it jumps, and leaves where it doesn't.
     turned: bool,
     /// Whether what is owed is for the way that jumps, see EARLY.
@@ -351,7 +358,7 @@ fn reach(insn: &Insn) -> Reach {
     let named = 1u64 << ((insn.reg & 15) as u32);
     let stack = made_of(4, NO_REGISTER, 0);
     match insn.op {
-        ops::NOP | ops::TEST => {}
+        ops::NOP | ops::TEST | ops::JCC => {}
         ops::ALU => {
             if insn.sub == 7 { return r; }
             if one != 0 && insn.b == IMM && insn.size == size && (insn.sub == 0 || insn.sub == 5) {
@@ -450,7 +457,7 @@ impl T {
     pub fn new(at: u64, end: u64, exits: u64) -> T {
         T { c: Code { at: at, end: end }, first: at, exits: exits, sites: [0u64; 160], rips: [0u64; 160], kinds: [0u64; 160], stacks: [0u64; 160], lasts: [0u64; 160], stubs: 0, targets: [0u64; 12], target_count: 0, fail: false, ended: 0,
             fixed: false, image: 0, places: 0, relocations: [0u64; 64], relocation_count: 0, mxcsr_plain: false, low: false, above: 0, bits: 47, stack: float_stack::nothing(), wide: false, mmx: 0, flags_dead: false, parity: true, carry: true, fused: false, condition: 0, borrowed: false, returns: false, inner: 0, inner_end: 0, inner_bytes: [0u64; 4], unlocked: false, image_end: 0, held: [0u64; 32], lazy: false, cpu: 0, next: 0, left: 0, hold: 0, single: 0, turned: false, early: false, owes: [0u64; MOST_STUBS as usize], values: [0u64; MOST_STUBS as usize], late: false, owed: 0, owed_a: 0, owed_b: 0, owed_value: 0, owed_wide: false,
-            read_from: [0u64; 21], read_to: [0u64; 21], write_from: [0u64; 21], write_to: [0u64; 21], lasts_of: [0u64; 21], at_place: NOWHERE, at_offset: 0, forked: false, steady: false, kept: [0u64; 4], kept_at: [0u64; 4], kept_next: 0, split: false, at_held: 0,
+            read_from: [0u64; 21], read_to: [0u64; 21], write_from: [0u64; 21], write_to: [0u64; 21], lasts_of: [0u64; 21], at_place: NOWHERE, at_offset: 0, forked: false, steady: false, kept: [0u64; 4], kept_at: [0u64; 4], kept_next: 0, split: false, at_held: 0, at_key: 0,
             pairs: [0u64; 4], pair: 0, wants: [0u64; 160], backs: [0u64; 160], reached: [UNREACHED; 48], surveyed: 0, number: 0,
             alternate: crate::host::alternate() != 0, ends: crate::host::ends() != 0, uppers: [wide::NONE; 8], cleared: 0, dirty: 0, turn: 0, busy: 0 }
     }
@@ -510,7 +517,10 @@ impl T {
     pub fn bring_at(&mut self) {
         let word = self.at_held;
         self.at_held = 0;
-        if word != 0 { self.c.put(word); }
+        if word != 0 {
+            if self.at_key != 0 { self.at_key = 0; self.single = 0; }
+            self.c.put(word);
+        }
     }
 
     /// `put` in an instruction that only calculates with registers, see `calculates`. x86 writes over what it calculates with, so
@@ -618,6 +628,7 @@ impl T {
     fn back(&mut self, mark: u64, stubs: u64) {
         self.kept = [0u64; 4];
         self.at_held = 0;
+        self.at_key = 0;
         self.c.at = mark;
         self.stubs = stubs;
     }
@@ -639,6 +650,7 @@ impl T {
             let one = folded(self.c.last(), word);
             if one != 0 {
                 self.c.at = before;
+                self.at_key = 0;
                 self.reuse(one);
                 self.at_place = NOWHERE;
                 return;
@@ -649,6 +661,7 @@ impl T {
         // Of 32-bit code, whose sums are of 32 bits, unless a check needed it.
         if one != 0 && self.low && before >= self.first && self.c.at <= self.c.end && self.c.last() == self.single & 0x7FFFFFFF {
             self.c.at = before;
+            self.at_key = 0;
             self.at_place = NOWHERE;
         }
         self.reuse(if one != 0 { one } else { word });
@@ -659,7 +672,7 @@ impl T {
     pub fn through(&mut self, word: u64) {
         let one = if self.single != 0 && self.single & 0xFFE0001F != 0x8B000009 { folded(self.single, word) } else { 0 };
         let held = self.at_held;
-        if one != 0 && held != 0 && word & 31 != self.held_base() {
+        if one != 0 && held != 0 && ((word >> 26) & 1 != 0 || word & 31 != self.held_base()) {
             self.at_held = 0;
             self.reuse(one);
             self.at_held = held;
@@ -728,10 +741,14 @@ impl T {
     /// Nothing is known of what is at offsets from the register `h` any more.
     fn lost(&mut self, h: u64) {
         self.not_kept(h);
-        if h == AT { self.at_place = NOWHERE; }
+        if h == AT { self.at_place = NOWHERE; self.at_key = 0; }
         let g = place(h);
         if h == AT { self.single = 0; }
         if g == NOWHERE { return; }
+        if self.at_key != 0 {
+            let k = self.at_key.wrapping_sub(1);
+            if k & 0xFF == g || (k >> 8) & 0xFF == g { self.at_key = 0; }
+        }
         self.single = 0;
         self.read_to[g as usize] = 0;
         self.write_to[g as usize] = 0;
@@ -767,12 +784,17 @@ impl T {
         self.pairs = [0u64; 4];
         self.single = 0;
         self.at_place = NOWHERE;
+        self.at_key = 0;
         self.kept = [0u64; 4];
     }
     /// The register `d` is now `n` and `more`.
     fn moved(&mut self, d: u64, n: u64, more: u64) {
         let (to, from) = (place(d), place(n));
         if to == NOWHERE || from == NOWHERE { self.lost(d); return; }
+        if self.at_key != 0 && (to != from || more != 0) {
+            let k = self.at_key.wrapping_sub(1);
+            if k & 0xFF == to || (k >> 8) & 0xFF == to { self.at_key = 0; }
+        }
         self.single = 0;
         if d != n { self.not_kept(d); }
         else if more != 0 {
@@ -784,7 +806,28 @@ impl T {
                 i = i.wrapping_add(1);
             }
         }
-        if to != from || more != 0 { self.parted(to); }
+        if to != from || (more != 0 && self.low) { self.parted(to); }
+        else if more != 0 {
+            let mut i = 0u64;
+            while i < PAIRS {
+                let raw = self.pairs[i as usize];
+                if raw != 0 {
+                    let k = raw.wrapping_sub(1);
+                    let (b, x, s) = (k & 0xFF, (k >> 8) & 0xFF, (k >> 16) & 3);
+                    if b == to && x == to { self.pairs[i as usize] = 0; }
+                    else if b == to || x == to {
+                        let step = if x == to { more << (s as u32) } else { more };
+                        let p = (PAIR_PLACE + i) as usize;
+                        self.lasts_of[p] = if self.lasts_of[p] == 0 { 0 } else { self.lasts_of[p].wrapping_add(step) & 15 | 16 };
+                        self.read_from[p] = self.read_from[p].wrapping_sub(step);
+                        self.read_to[p] = if self.read_to[p] == 0 { 0 } else { self.read_to[p].wrapping_sub(step) };
+                        self.write_from[p] = self.write_from[p].wrapping_sub(step);
+                        self.write_to[p] = if self.write_to[p] == 0 { 0 } else { self.write_to[p].wrapping_sub(step) };
+                    }
+                }
+                i = i.wrapping_add(1);
+            }
+        }
         let (to, from) = (to as usize, from as usize);
         self.lasts_of[to] = if self.lasts_of[from] == 0 { 0 } else { self.lasts_of[from].wrapping_add(more) & 15 | 16 };
         self.read_from[to] = self.read_from[from].wrapping_sub(more);
@@ -1020,7 +1063,16 @@ impl T {
             } else if !again {
                 let (packed, last) = (self.stacks[i as usize], self.lasts[i as usize]);
                 float_stack::flush(self, packed, last);
+                let at = self.c.here();
                 self.leave(self.rips[i as usize], self.kinds[i as usize]);
+                if self.kinds[i as usize] == EXIT_FIRST {
+                    // What the call compares its target with, see `jit::called`: how far back its `bl` is, as no address of the guest's is
+                    // so low. It is written while others read it, so all eight bytes at once.
+                    if self.c.here() < site_target(at) { self.put(NOP); }
+                    let compared = self.values[i as usize];
+                    patch(compared, load_near(16, compared, self.c.here()));
+                    self.c.quad(at.wrapping_sub(self.backs[i as usize]));
+                }
             }
             i = i.wrapping_add(1);
         }
@@ -1124,10 +1176,33 @@ impl T {
             self.guest_constant(AT, insn.displacement);
         } else if insn.base != NO_REGISTER {
             let base = float_stack::unparked(self, insn.base, AT);
-            if insn.index != NO_REGISTER { let index = float_stack::unparked(self, insn.index, T2); self.put(add_sub(true, false, false, AT, base, index, LSL, insn.scale)); }
-            else if insn.displacement == 0 { self.put(mov(true, AT, base)); }
-            else { self.add_constant(AT, base, insn.displacement, T1); }
-            if insn.index != NO_REGISTER && insn.displacement != 0 { self.add_constant(AT, AT, insn.displacement, T1); }
+            if insn.index != NO_REGISTER {
+                let index = float_stack::unparked(self, insn.index, T2);
+                let key = made_of(insn.base, insn.index, insn.scale);
+                let track = base != AT && index != T2 && !(segment && insn.seg != 0);
+                let hit = track && self.at_key == key;
+                if !hit {
+                    self.put(add_sub(true, false, false, AT, base, index, LSL, insn.scale));
+                    if track { self.at_key = key; }
+                }
+                if insn.displacement != 0 {
+                    let before_disp = self.c.here();
+                    self.add_constant(AT, AT, insn.displacement, T1);
+                    if track && self.c.here() == before_disp + 4 && self.c.at <= self.c.end {
+                        let w = self.c.last();
+                        if (w & 0xBFC003FF) == 0x91000129 {
+                            self.c.at = before_disp;
+                            self.at_held = w;
+                            self.single = w;
+                            self.at_key = key;
+                        }
+                    }
+                }
+            } else if insn.displacement == 0 {
+                self.put(mov(true, AT, base));
+            } else {
+                self.add_constant(AT, base, insn.displacement, T1);
+            }
         } else if insn.index != NO_REGISTER {
             let index = float_stack::unparked(self, insn.index, T2);
             self.put(logic(true, ORR, false, AT, ZR, index, LSL, insn.scale));
@@ -1158,6 +1233,7 @@ impl T {
         let narrows = wide || (word >> 24) & 0x1F == 0x11 || ((word >> 22) & 3 == LSL && (word >> 15) & 1 == 0);
         if self.c.here() <= self.c.end && narrows && (adds || (word >> 24) & 0x7F == 0x2A) && word >> 31 != 0 && word & 31 == AT {
             self.c.at = self.c.here().wrapping_sub(4);
+            self.at_key = 0;
             self.put((word & 0x7FFFFFE0) | ((wide as u64) << 31) | d);
             return;
         }
@@ -1216,7 +1292,7 @@ impl T {
         let (mut low, mut high, mut writes) = (from, to, write);
         let key = if g < FIXED_PLACE { made_of(g, NO_REGISTER, 0) } else if g == FIXED_PLACE { made_of(RIP_BASE, NO_REGISTER, 0) } else { self.pairs[(g - PAIR_PLACE) as usize] };
         let k = key.wrapping_sub(1);
-        let (base, index) = (k & 0xFF, (k >> 8) & 0xFF);
+        let (base, index, scale) = (k & 0xFF, (k >> 8) & 0xFF, (k >> 16) & 3);
         let mut mine = 0u64;
         if base < 16 { mine |= 1u64 << (base as u32); }
         if index < 16 { mine |= 1u64 << (index as u32); }
@@ -1231,8 +1307,12 @@ impl T {
                 if h.wrapping_sub(l) <= 4096 { low = l; high = h; if r.writes { writes = true; } }
             }
             if r.lost & mine != 0 { break; }
-            if r.moved < 16 && r.moved == base && index >= 16 { by = by.wrapping_add(r.by); }
-            else if r.moved < 16 && (r.moved == base || r.moved == index) { break; }
+            if r.moved < 16 {
+                if r.moved == base && index >= 16 { by = by.wrapping_add(r.by); }
+                else if !self.low && r.moved == base && r.moved != index { by = by.wrapping_add(r.by); }
+                else if !self.low && r.moved == index && r.moved != base { by = by.wrapping_add(r.by << (scale as u32)); }
+                else if r.moved == base || r.moved == index { break; }
+            }
             i = i.wrapping_add(1);
         }
         (low, high, writes)
@@ -1418,6 +1498,18 @@ impl T {
         let i = self.stubs;
         self.to_stub(branch_zero(0, 0, 17, true), rip, EXIT_INDIRECT);
         if i < self.stubs { self.backs[i as usize] = self.c.here(); }
+    }
+
+    /// Leaves unless a call to the address in T3 goes where it went first. It gives the number of the stub, which wants to know where
+    /// the call's `bl` is.
+    fn same_target(&mut self, rip: u64) -> u64 {
+        self.put(load_near(16, 0, 0));
+        let compared = self.c.here().wrapping_sub(4);
+        self.put(logic(true, EOR, false, 16, 16, T3, LSL, 0));
+        let i = self.stubs;
+        self.to_stub(branch_zero(0, 0, 16, true), rip, EXIT_FIRST);
+        if i < self.stubs { self.values[i as usize] = compared; }
+        i
     }
 
     /// PF and AF are those of a result in `r` and of operands whose exclusive or is in AF already.
@@ -3212,7 +3304,11 @@ pub fn ending(t: &mut T, insn: &Insn) -> bool {
             true
         }
         ops::CALL => {
-            let r = if insn.a == IMM { 32 } else { let r = indirect_target(t, insn); if r != T3 { t.put(mov(true, T3, r)); } t.look_up(insn.at); T3 };
+            let r = if insn.a == IMM { 32 } else { let r = indirect_target(t, insn); if r != T3 { t.put(mov(true, T3, r)); } T3 };
+            // Most calls through a register or memory only ever go to one place. Those are a `bl` to it, and the others look in the table.
+            let one = r != 32 && !crate::jit::goes_about(insn.at);
+            let stub = if one { t.same_target(insn.at) } else { 0 };
+            if r != 32 && !one { t.look_up(insn.at); }
             t.put(add_sub_imm(!insn.low, true, false, AT, 27, bytes, false));
             t.at(4, NO_REGISTER, 0, BIAS - bytes);
             t.check(insn, size, WRITE);
@@ -3221,7 +3317,7 @@ pub fn ending(t: &mut T, insn: &Insn) -> bool {
             if t.returns { t.to_stub(load_near(T4, next_at, next_at), next, EXIT_INTERPRET); } else { t.gap(); }
             t.access(memory(size, STORE, T4, AT, 0));
             t.put(add_sub_imm(!insn.low, true, false, 27, 27, bytes, false));
-            if r != 32 { t.put(mov(true, AT, T3)); }
+            if r != 32 && !one { t.put(mov(true, AT, T3)); }
             // The pair for the return: its address, and the code after this call that goes there.
             shadow(t, insn);
             let address = t.here();
@@ -3230,7 +3326,10 @@ pub fn ending(t: &mut T, insn: &Insn) -> bool {
             t.put(RETURN_KEPT);
             let at = t.here();
             patch(address, adr(A, address, at + 4));
-            if r != 32 { t.put(branch_link_register(16)); }
+            if one {
+                t.put(branch(at, t.exit(EXIT_AGAIN), true));
+                if stub < t.stubs { t.backs[stub as usize] = at; }
+            } else if r != 32 { t.put(branch_link_register(16)); }
             if t.returns {
                 // What follows is in this block, see `jit::cut` for what happens if it changes meanwhile.
                 if r == 32 { t.to_stub(branch(0, 0, true), target, if target > insn.at { EXIT_TAKEN_ONWARD } else { EXIT_TAKEN }); }
@@ -3332,6 +3431,18 @@ fn shadow(t: &mut T, insn: &Insn) {
     }
 }
 
+/// The pair of a call that the interpreter has just made, to return to the code at `after`.
+pub fn keep_return(cpu: Cpu, after: u64) {
+    let rsp = cpu.get(4 << 3);
+    let at = cpu.at.wrapping_add(SHADOW).wrapping_add(if cpu.narrow() { ((rsp >> 3) & 127) << 4 } else { rsp & 0x7F0 });
+    if let Ok(next) = crate::memory::read(cpu, rsp, if cpu.narrow() { 2 } else { 3 }) {
+        unsafe {
+            core::operations::store(at as usize as *mut u64, next);
+            core::operations::store(at.wrapping_add(8) as usize as *mut u64, after);
+        }
+    }
+}
+
 /// The target of an indirect jump or call, in a register.
 fn indirect_target(t: &mut T, insn: &Insn) -> u64 {
     let r = register_of(insn, insn.a);
@@ -3351,6 +3462,9 @@ pub fn branches(op: u64) -> bool {
 /// The store of where a call's return goes, just before the call's `bl`. With `load_near` of the return address into T4 before
 /// it, `jit::cut` knows a call by it.
 pub const RETURN_KEPT: u64 = 0xF9000000 | (((SHADOW + 8) >> 3) << 10) | (T1 << 5) | A;
+
+/// Where the exit to EXIT_FIRST at `at` has what its call compares the target with: after the address of the call.
+pub fn site_target(at: u64) -> u64 { (at + 19) & !7 }
 
 /// Before the exit of a conditional jump that has to come by its stub: nop. Else how far back the jump is.
 pub const STAYS: u64 = 0xD503201F;

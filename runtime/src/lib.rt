@@ -271,6 +271,7 @@ pub mod rebar;
 pub mod comboex;
 pub mod pager;
 pub mod ipaddress;
+pub mod netaddress;
 pub mod link;
 pub mod monthcal;
 pub mod datetime;

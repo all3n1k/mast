@@ -1,0 +1,51 @@
+// Copyright 2026 MetalSharp
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! shell32's network address control, msctls_netaddress, which InitNetworkAddressControl registers: an edit control whose
+//! text can be asked for as a network's address, a computer's or a name, in the forms that NCM_SETALLOWTYPE lets through.
+//! What the text says is ParseNetworkString's to find out.
+
+use crate::edit;
+use crate::effects::*;
+use crate::own::ascii;
+use crate::state::*;
+use crate::window::{self, record};
+
+const S_FALSE: u64 = 1;
+const E_INVALIDARG: u64 = 0x80070057;
+
+/// Registers the class, once for a process.
+pub fn InitNetworkAddressControl<S: Sys>(s: &S) -> Answer {
+    if window::builtin_registered(s, window::B_NETADDRESS) { return Ok(1); }
+    window::register_builtin_in(s, b"shell32.dll", b"msctls_netaddress", window::B_NETADDRESS, b"MastNetAddressProc", 0x4000 | 8 | 0x80, 16, 32513, 0);
+    Ok(1)
+}
+pub fn MastNetAddressProc<S: Sys>(s: &S, h: u64, m: u64, wp: u64, lp: u64) -> Answer { proc(s, h, m & 0xFFFFFFFF, wp, lp) }
+
+pub fn proc<S: Sys>(s: &S, h: u64, m: u64, wp: u64, lp: u64) -> Answer {
+    let w = record(s, h);
+    if w == 0 || m < 0x401 || m > 0x404 || peek(w + window::W_STATE) == 0 { return edit::proc(s, h, m, wp, lp); }
+    let allowed = edit::own(w);
+    match m {
+        // NCM_GETADDRESS. The macro has the structure in lParam and the page's table in wParam. NC_ADDRESS: pAddrInfo 0,
+        // PortNumber 8, PrefixLength 10.
+        0x401 => {
+            let at = if lp != 0 { lp } else { wp };
+            if at == 0 { return Ok(E_INVALIDARG); }
+            let info = s.r64(at)?;
+            if info == 0 { return Ok(E_INVALIDARG); }
+            let mut t = edit::said(w);
+            while t.count != 0 && t.get(0) == 32 { t = t.from(1); }
+            while t.count != 0 && t.get(t.count - 1) == 32 { t = t.first(t.count - 1); }
+            if t.count == 0 { s.clear(info, 528)?; s.w16(at + 8, 0)?; s.w8(at + 10, 0)?; return Ok(S_FALSE); }
+            // The text's own place moves if the program changes it.
+            let e = crate::net_rest::parse(s, t, if allowed == 0 { 0xFFFFFFFF } else { allowed }, info, at + 8, at + 10)?;
+            Ok(if e == 0 { 0 } else { 0x80070000 | e & 0xFFFF })
+        }
+        // NCM_SETALLOWTYPE and NCM_GETALLOWTYPE, with NET_STRING_ bits.
+        0x402 => { edit::set_own(w, wp & 0xFFFFFFFF); Ok(0) }
+        0x403 => Ok(allowed),
+        // NCM_DISPLAYERRORTIP.
+        _ => { edit::balloon(s, w, ascii(s, b"Network address"), ascii(s, b"This isn't a network address that can be used here."), 3)?; Ok(0) }
+    }
+}

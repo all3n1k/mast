@@ -403,6 +403,7 @@ ToolbarWindow32 TB_SETPRESSEDIMAGELIST 0x468 lp:handle result:handle
 ToolbarWindow32 TB_GETPRESSEDIMAGELIST 0x469 result:handle
 
 # Tooltips.
+msctls_netaddress NCM_GETADDRESS 0x401 wp:handle lp:io:NC_ADDRESS
 tooltips_class32 TTM_ADDTOOLA 0x404 lp:in:TOOLINFO
 tooltips_class32 TTM_DELTOOLA 0x405 lp:in:TOOLINFO
 tooltips_class32 TTM_NEWTOOLRECTA 0x406 lp:in:TOOLINFO

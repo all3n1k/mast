@@ -49,7 +49,7 @@ fn new() -> u64 {
 /// This process was started in a job of another's: it knows only that.
 pub fn inside<S: Sys>(s: &S) { let o = new(); poke(o + COUNT, 1); s.set_p(OWN_JOB, o); }
 fn create<S: Sys>(s: &S, name: Wide) -> Answer {
-    let name = if name.starts(b"Global\\") { name.from(7) } else if name.starts(b"Local\\") { name.from(6) } else { name };
+    let name = object::full_name(s, name);
     match object::named(s, name) {
         Some(o) => return made(s, if peek(o + TYPE) == JOB { match object::open(s, o) { Ok(h) => Ok((h, true)), Err(_) => Err(NO_MEMORY) } } else { Err(OBJECT_TYPE_MISMATCH) }),
         None => {}
