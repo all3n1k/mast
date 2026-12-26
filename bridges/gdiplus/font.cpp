@@ -10,6 +10,9 @@ std::u16string text_of(CFStringRef s) { std::u16string t(s ? size_t(CFStringGetL
 static std::u16string lower(const std::u16string &s) { Held<CFStringRef> c = cf(s); Held<CFMutableStringRef> m(CFStringCreateMutableCopy(nullptr, 0, c)); CFStringLowercase(m, nullptr); return text_of(m); }
 
 static constexpr const char *SUBSTITUTES[][2] = {
+#ifdef __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__
+    { "Tahoma", "Arial" },     // the Mac has it, iOS not
+#endif
     { "MS Shell Dlg", "Helvetica" }, { "MS Shell Dlg 2", "Helvetica" }, { "Segoe UI", "Selawik" }, { "MS Sans Serif", "Helvetica" }, { "System", "Helvetica" }, { "Calibri", "Carlito" },
     { "Consolas", "Inconsolata" }, { "Lucida Console", "Menlo" }, { "Courier", "Courier New" }, { "Fixedsys", "Menlo" }, { "Terminal", "Menlo" }, { "Cambria", "Caladea" }, { "Segoe UI Symbol", "Apple Symbols" },
     { "MS Gothic", "Hiragino Sans" }, { "MS UI Gothic", "Hiragino Sans" }, { "Meiryo", "Hiragino Sans" }, { "MS Mincho", "Hiragino Mincho ProN" }, { "SimSun", "STSong" }, { "Microsoft YaHei", "PingFang SC" },

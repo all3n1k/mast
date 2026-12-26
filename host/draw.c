@@ -447,6 +447,9 @@ typedef struct {
 // Faces of Windows that the Mac lacks, and what stands in for them: Selawik, Carlito, Caladea and Inconsolata, which Mast
 // brings, have the widths of the ones that they are for.
 static const char *substitutes[][2] = {
+#ifdef __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__
+    { "Tahoma", "Arial" }, { "Microsoft Sans Serif", "Helvetica" },     // the Mac has it, iOS not
+#endif
     { "MS Shell Dlg", "Helvetica" }, { "MS Shell Dlg 2", "Helvetica" }, { "Segoe UI", "Selawik" },
     { "Segoe UI Light", "Selawik Light" }, { "Segoe UI Semilight", "Selawik Semilight" }, { "Segoe UI Semibold", "Selawik Semibold" },
     { "MS Sans Serif", "Helvetica" }, { "System", "Helvetica" }, { "Calibri", "Carlito" },
@@ -1152,7 +1155,11 @@ static void find_font_paths(void *unused) {
         if (!CFURLGetFileSystemRepresentation(CFArrayGetValueAtIndex(urls, i), true, (UInt8 *)path, sizeof path) || path[0] != '/') continue;
         const char *name = strrchr(path, '/') + 1;
         if (!*name || *name == '.') continue;
+#ifdef MAST_IOS
+        list[count].path = strdup(path); // see G_FONT_ROOT
+#else
         list[count].path = strdup(path + 1);
+#endif
         list[count].name = strdup(name);
         if (list[count].path && list[count].name) count++;
     }
@@ -1165,6 +1172,14 @@ static void find_font_paths(void *unused) {
     for (size_t i = 0; i < more && kept; i++) {
         FontPath wanted = { (char *)windows_names[i].file, NULL }, known = { (char *)windows_names[i].name, NULL };
         FontPath *real = bsearch(&wanted, list, kept, sizeof *list, by_name);
+#ifdef MAST_IOS
+        // iOS writes these names without their spaces.
+        char close[80], *to = close;
+        for (const char *c = wanted.name; *c && to < close + sizeof close - 1; c++) if (*c != ' ') *to++ = *c;
+        *to = 0;
+        wanted.name = close;
+        if (!real) real = bsearch(&wanted, list, kept, sizeof *list, by_name);
+#endif
         if (real && !bsearch(&known, list, kept, sizeof *list, by_name)) list[count++] = (FontPath){ known.name, real->path };
     }
     if (count) qsort(list, count, sizeof *list, by_name);
@@ -1308,7 +1323,12 @@ uint64_t mast_gdi(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
         return size;
     }
     // The folder that those paths are from, one more than its descriptor.
+#ifdef MAST_IOS
+    // An app may not open the root there. The files' names are whole ones, so that any folder of its own will do.
+    case G_FONT_ROOT: return (uint64_t)(open(getenv("HOME") ? getenv("HOME") : ".", O_SEARCH | O_DIRECTORY | O_CLOEXEC) + 1);
+#else
     case G_FONT_ROOT: return (uint64_t)(open("/", O_SEARCH | O_DIRECTORY | O_CLOEXEC) + 1);
+#endif
     case G_CONVERT: convert((Layout *)a, (Layout *)b); return 1;
     }
     if (what >= PRINT_COUNT && what <= PRINT_LAST) return mast_print(what, a, b, c, d);
