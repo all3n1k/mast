@@ -825,19 +825,26 @@ pub fn GetNamedSecurityInfoA<S: Sys>(s: &S, name: u64, kind: u64, wanted: u64, o
     let w = narrow_in(s, name)?;
     named_info(s, w, kind, wanted, owner, group, dacl, sacl, out)
 }
+/// What setting an owner fails with. One is set only with OWNER_SECURITY_INFORMATION 1, and is the user or the administrators; an
+/// administrator's program may name others, as SeRestorePrivilege lets it.
+fn bad_owner<S: Sys>(s: &S, wanted: u64, owner: u64) -> Result<Option<u64>, Fault> {
+    if wanted & 1 == 0 || owner == 0 { return Ok(None); }
+    let Some(x) = sid_in(s, owner)? else { return Ok(Some(ERROR_INVALID_SID)); };
+    Ok(if same_sid(x, user_sid(s)) || same_sid(x, administrators_sid(s)) || crate::token::elevated(crate::token::own(s)) { None } else { Some(ERROR_INVALID_OWNER) })
+}
 /// SetSecurityInfo and SetNamedSecurityInfo. Partial: the parts are checked and not kept.
-pub fn SetSecurityInfo<S: Sys>(s: &S, h: u64, _kind: u64, _wanted: u64, owner: u64, _group: u64, dacl: u64, _sacl: u64) -> Answer {
+pub fn SetSecurityInfo<S: Sys>(s: &S, h: u64, _kind: u64, wanted: u64, owner: u64, _group: u64, dacl: u64, _sacl: u64) -> Answer {
     if h == 0 || object::any(s, h).is_err() { return Ok(ERROR_INVALID_HANDLE); }
-    if owner != 0 { let Some(x) = sid_in(s, owner)? else { return Ok(ERROR_INVALID_SID); }; if !same_sid(x, user_sid(s)) && !same_sid(x, administrators_sid(s)) { return Ok(ERROR_INVALID_OWNER); } }
+    if let Some(code) = bad_owner(s, wanted, owner)? { return Ok(code); }
     if dacl != 0 && aces_end(s, dacl)?.is_none() { return Ok(ERROR_INVALID_ACL); }
     Ok(0)
 }
 /// Partial, as SetSecurityInfo.
-pub fn SetNamedSecurityInfoW<S: Sys>(s: &S, name: u64, kind: u64, _wanted: u64, owner: u64, _group: u64, dacl: u64, _sacl: u64) -> Answer {
+pub fn SetNamedSecurityInfoW<S: Sys>(s: &S, name: u64, kind: u64, wanted: u64, owner: u64, _group: u64, dacl: u64, _sacl: u64) -> Answer {
     if name == 0 { return Ok(ERROR_INVALID_PARAMETER); }
     let w = s.wide(name)?;
     if kind & 0xFFFFFFFF == 1 && crate::k_files::get_attributes(s, w)? == 0xFFFFFFFF { return Ok(crate::rtl::last_error(s)); }
-    if owner != 0 { let Some(x) = sid_in(s, owner)? else { return Ok(ERROR_INVALID_SID); }; if !same_sid(x, user_sid(s)) && !same_sid(x, administrators_sid(s)) { return Ok(ERROR_INVALID_OWNER); } }
+    if let Some(code) = bad_owner(s, wanted, owner)? { return Ok(code); }
     if dacl != 0 && aces_end(s, dacl)?.is_none() { return Ok(ERROR_INVALID_ACL); }
     Ok(0)
 }
@@ -851,8 +858,8 @@ pub fn SetNamedSecurityInfoA<S: Sys>(s: &S, name: u64, kind: u64, wanted: u64, o
     if name == 0 { return Ok(ERROR_INVALID_PARAMETER); }
     let w = narrow_in(s, name)?;
     if kind & 0xFFFFFFFF == 1 && crate::k_files::get_attributes(s, w)? == 0xFFFFFFFF { return Ok(crate::rtl::last_error(s)); }
-    let _ = (wanted, group, sacl);
-    if owner != 0 { let Some(x) = sid_in(s, owner)? else { return Ok(ERROR_INVALID_SID); }; if !same_sid(x, user_sid(s)) && !same_sid(x, administrators_sid(s)) { return Ok(ERROR_INVALID_OWNER); } }
+    let _ = (group, sacl);
+    if let Some(code) = bad_owner(s, wanted, owner)? { return Ok(code); }
     if dacl != 0 && aces_end(s, dacl)?.is_none() { return Ok(ERROR_INVALID_ACL); }
     Ok(0)
 }

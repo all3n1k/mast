@@ -53,6 +53,9 @@ static void descriptors(void) {
     u32 control; u32 revision; FOR(GetSecurityDescriptorControl); CASE("SE_DACL_PRESENT"); LAST(GetSecurityDescriptorControl(c, &control, &revision), 1, ANY); IS("control", control & 0xFFFF, 4); IS("revision", revision, 1);
     void *owner = 0; FOR(GetNamedSecurityInfoA); CASE("a folder's owner"); IS("result", GetNamedSecurityInfoA("C:\\Windows", 1, 1 | 4, &owner, 0, &acl, 0, &sd), 0); IS("valid owner", IsValidSid(owner), 1); IS("a DACL", acl != 0, 1); LocalFree(sd);
     CASE("none"); IS("result", GetNamedSecurityInfoA("C:\\No such folder", 1, 1, &owner, 0, 0, 0, &sd), ERROR_FILE_NOT_FOUND);
+    u8 system[16]; n = sizeof system; CreateWellKnownSid(22, 0, system, &n);
+    FOR(SetNamedSecurityInfoA); CASE("SYSTEM as the owner, by a user"); IS("result", SetNamedSecurityInfoA("C:\\Windows\\Temp", 1, 1, system, 0, 0, 0), 1307);
+    CASE("an owner without OWNER_SECURITY_INFORMATION"); IS("result", SetNamedSecurityInfoA("C:\\Windows\\Temp", 1, 0, system, 0, 0, 0), 0);
 }
 
 static void tokens(void) {

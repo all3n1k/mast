@@ -69,11 +69,11 @@ fails: 1603
   A longer name.txt: 2
   odd.bin: 3
   extra.txt: 2
-  later64.txt: 43 bytes, 230aaf0b, 64 1 {00010004-1111-4222-8333-444455556666}
-  later32.txt: 43 bytes, 647bf88a, 32 1 {00010004-1111-4222-8333-444455556666}
+  later64.txt: 45 bytes, 380c08bb, 64 1 0 {00010004-1111-4222-8333-444455556666}
+  later32.txt: 45 bytes, 396edf59, 32 1 1 {00010004-1111-4222-8333-444455556666}
   no key
   ini none, empty gone, shortcut gone
-  undone.txt: 43 bytes, 7a289fea, 64 2 {00010004-1111-4222-8333-444455556666}
+  undone.txt: 45 bytes, 3f713dda, 64 2 0 {00010004-1111-4222-8333-444455556666}
 install: 0
   heard actions data progress
   state 5, version 1.0.0, name Small Product, file 3 Program Files\Small Product\hello.txt, features 3 2
@@ -81,8 +81,8 @@ install: 0
   A longer name.txt: 250890 bytes, ef4856de, line 0 of a longer file
   odd.bin: 70001 bytes, 12a02b10, 
   extra.txt: 2
-  later64.txt: 43 bytes, 2104ac2e, 64 1 {00010001-1111-4222-8333-444455556666}
-  later32.txt: 43 bytes, 6275f5ad, 32 1 {00010001-1111-4222-8333-444455556666}
+  later64.txt: 45 bytes, 360605de, 64 1 0 {00010001-1111-4222-8333-444455556666}
+  later32.txt: 45 bytes, 3768dc7c, 32 1 1 {00010001-1111-4222-8333-444455556666}
   Folder, kind 1: Program Files\Small Product\
   Number, kind 4: 2a 00 00 00
   Bytes, kind 3: 01 ff
@@ -102,8 +102,8 @@ newer: 0
   A longer name.txt: 250890 bytes, ef4856de, line 0 of a longer file
   odd.bin: 70001 bytes, 12a02b10, 
   extra.txt: 2
-  later64.txt: 43 bytes, 21b157cd, 64 1 {00010002-1111-4222-8333-444455556666}
-  later32.txt: 43 bytes, 6322a14c, 32 1 {00010002-1111-4222-8333-444455556666}
+  later64.txt: 45 bytes, 36b2b17d, 64 1 0 {00010002-1111-4222-8333-444455556666}
+  later32.txt: 45 bytes, 3815881b, 32 1 1 {00010002-1111-4222-8333-444455556666}
   Folder, kind 1: Program Files\Small Product\
   Number, kind 4: 2a 00 00 00
   Bytes, kind 3: 01 ff
