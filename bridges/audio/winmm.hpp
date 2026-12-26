@@ -31,7 +31,7 @@ struct Header {
     static size_t pointer() { return host->narrow ? 4 : 8; }
     DWORD &number(size_t offset) const { return *reinterpret_cast<DWORD *>(at + offset); }
     explicit operator bool() const { return at != nullptr; }
-    BYTE *data() const { BYTE *p = nullptr; memcpy(&p, at, pointer()); return p; }
+    BYTE *data() const { return program_pointer<BYTE>(at); }
     DWORD &length() const { return number(pointer()); }
     DWORD &recorded() const { return number(pointer() + 4); }
     DWORD &flags() const { return number(2 * pointer() + 8); }

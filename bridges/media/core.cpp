@@ -18,6 +18,14 @@ bool open() {
         if (!dladdr(reinterpret_cast<void *>(&open), &me)) return false;
         // Bridges/media/libmast-media.dylib is beside Libraries/Bundled.
         std::string at = me.dli_fname;
+#ifdef __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__
+        // An app of iOS's has both in its Frameworks, and all of FFmpeg as one library.
+        at.resize(std::min(at.size(), at.rfind('/')));
+        at += "/libffmpeg.dylib";
+        void *all = dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!all) { say(MBI_LOG_WARNING, "FFmpeg can't be opened: %s", dlerror()); return false; }
+        void *avutil = all, *swresample = all, *swscale = all, *avcodec = all, *avformat = all;
+#else
         for (int i = 0; i < 3; i++) at.resize(std::min(at.size(), at.rfind('/')));
         at += "/Libraries/Bundled/lib";
         auto library = [&](const char *name, int version) {
@@ -29,6 +37,7 @@ bool open() {
         void *avutil = library("avutil", LIBAVUTIL_VERSION_MAJOR), *swresample = library("swresample", LIBSWRESAMPLE_VERSION_MAJOR), *swscale = library("swscale", LIBSWSCALE_VERSION_MAJOR),
             *avcodec = library("avcodec", LIBAVCODEC_VERSION_MAJOR), *avformat = library("avformat", LIBAVFORMAT_VERSION_MAJOR);
         if (!avutil || !swresample || !swscale || !avcodec || !avformat) return false;
+#endif
 #define X(library, name) if (!(the.name = reinterpret_cast<decltype(the.name)>(dlsym(library, #name)))) { say(MBI_LOG_WARNING, "FFmpeg has no " #name); return false; }
         FF_FUNCTIONS(X)
 #undef X
@@ -355,7 +364,8 @@ Frame frame_of(const Picture &is, uint8_t *at, int stride) {
     is.planes(at, stride, f->data, f->linesize);
     return f;
 }
-Scaler::~Scaler() { if (context) the.sws_freeContext(context); }
+// A thread's own may outlast the program on iOS, and then `the` is as it was before the first call.
+Scaler::~Scaler() { if (context && the.sws_freeContext) the.sws_freeContext(context); }
 bool Scaler::convert(const AVFrame *f, const Picture &to, uint8_t *at, int stride, const Part *part) {
     uint8_t *out[4];
     int strides[4];

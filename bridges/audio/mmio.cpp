@@ -35,7 +35,7 @@ struct Mmio {
         return static_cast<LONG>(host->call_program(i.pIOProc, "z{io:MMIOINFO}Izz", v));
     }
     // The program's procedure gets the address of memory as a number, so it has to be memory that it reaches.
-    static bool far(const void *p) { return host->narrow && reinterpret_cast<uintptr_t>(p) >> 32; }
+    static bool far(const void *p) { return beyond_program(p); }
     LONG read_raw(BYTE *to, LONG n) {
         if (i.pIOProc) {
             if (!far(to)) return program(IOM_READ, reinterpret_cast<uint64_t>(to), static_cast<uint64_t>(n));

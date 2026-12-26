@@ -56,6 +56,9 @@ for compiler in x86_64 i686; do
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/sorts.c -o "$out/sorts-$compiler.exe"
   echo "sorting and searching, $compiler"
   (cd "$out" && "$mast" run "sorts-$compiler.exe") || failed=$((failed + 1))
+  $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/sections.c -o "$out/sections-$compiler.exe"
+  echo "a critical section left by another thread, $compiler"
+  (cd "$out" && "$mast" run "sections-$compiler.exe") || failed=$((failed + 1))
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/text.c -o "$out/text-$compiler.exe"
   echo "text and memory, $compiler"
   (cd "$out" && "$mast" run "text-$compiler.exe") || failed=$((failed + 1))

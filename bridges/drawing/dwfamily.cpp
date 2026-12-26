@@ -12,6 +12,9 @@ namespace dw {
 // Families of Windows that the Mac lacks, and what stands in for them: the same that GDI's text has, see host/draw.c.
 // Those marked are GDI's names alone, which no collection lists.
 static const struct { const char *asked, *mac; bool gdi; } substitutes[] = {
+#ifdef __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__
+    { "Tahoma", "Arial", false },     // the Mac has it, iOS not
+#endif
     { "MS Shell Dlg", "Helvetica", true }, { "MS Shell Dlg 2", "Helvetica", true }, { "Segoe UI", "Selawik", false }, { "MS Sans Serif", "Helvetica", true }, { "System", "Helvetica", true },
     { "Calibri", "Carlito", false }, { "Consolas", "Inconsolata", false }, { "Lucida Console", "Menlo", false }, { "Courier", "Courier New", true }, { "Fixedsys", "Menlo", true }, { "Terminal", "Menlo", true },
     { "Cambria", "Caladea", false }, { "Segoe UI Symbol", "Apple Symbols", false }, { "MS Gothic", "Hiragino Sans", false }, { "MS UI Gothic", "Hiragino Sans", false }, { "Meiryo", "Hiragino Sans", false },

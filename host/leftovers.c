@@ -63,7 +63,12 @@ static void *leftovers(void *now) {
     pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
     if (!now) sleep(WAIT);
     const char *place = getenv("TMPDIR");
+#ifdef MAST_IOS
+    // There is no /tmp/ for an app: the folder is always its own.
+    int parent = place && *place ? open(place, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+#else
     int parent = open(place && *place && strlen(place) < 56 ? place : "/tmp/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+#endif
     if (parent < 0) return NULL;
     // The time of this file says when it was done last, and its lock that someone is at it.
     int last = -1;
@@ -82,9 +87,15 @@ static void *leftovers(void *now) {
     return NULL;
 }
 
+#ifdef MAST_IOS
+// One app runs all programs there, and iOS ends it whole, as it does when memory is short: so each start begins with this.
+#define LEFT_NOW 1
+#else
+#define LEFT_NOW (how && !strcmp(how, "now"))
+#endif
 void mast_leftovers(void) {
     const char *how = getenv("MAST_LEFTOVERS");
     if (how && !strcmp(how, "none")) return;
     pthread_t t;
-    if (!pthread_create(&t, NULL, leftovers, how && !strcmp(how, "now") ? (void *)1 : NULL)) pthread_detach(t);
+    if (!pthread_create(&t, NULL, leftovers, LEFT_NOW ? (void *)1 : NULL)) pthread_detach(t);
 }

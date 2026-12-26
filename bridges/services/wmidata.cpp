@@ -23,7 +23,7 @@ struct Block {
     template <class T> void put(size_t offset, T v) { if (offset + sizeof v <= size) memcpy(at + offset, &v, sizeof v); }
     std::u16string text(size_t offset, size_t most) const { std::u16string t; for (size_t i = 0; i < most; i++) { char16_t c = get<char16_t>(offset + 2 * i); if (!c) break; t += c; } return t; }
 };
-static void *pointer(const void *at) { uint64_t v = 0; memcpy(&v, at, host->narrow ? 4 : 8); return reinterpret_cast<void *>(v); }
+static void *pointer(const void *at) { return program_pointer<void>(at); }
 static size_t by_width(size_t wide, size_t narrow) { return host->narrow ? narrow : wide; }
 static std::u16string wide_at(const void *p) { return p ? std::u16string(static_cast<const char16_t *>(p)) : std::u16string(); }
 

@@ -75,10 +75,7 @@ void clear(VARIANT &v) {
     else if (v.vt & VT_ARRAY && !(v.vt & VT_BYREF) && v.parray) program<HRESULT>("oleaut32.dll", "SafeArrayDestroy", v.parray);
     v = VARIANT();
 }
-static void *pointer_at(const void *at) {
-    if (host->narrow) { uint32_t v; memcpy(&v, at, 4); return reinterpret_cast<void *>(uint64_t(v)); }
-    void *v; memcpy(&v, at, 8); return v;
-}
+static void *pointer_at(const void *at) { return program_pointer<void>(at); }
 VARIANT plain(const VARIANT &given) {
     VARIANT v = given;
     for (int depth = 0; v.vt & VT_BYREF && depth < 4; depth++) {

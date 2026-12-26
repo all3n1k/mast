@@ -25,7 +25,11 @@ static void mast_register_fonts(void *unused) {
         char *end = strrchr(folder, '/');
         if (!end) return;
         *end = 0;
+#ifdef __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__
+        snprintf(path, sizeof path, "%s/mast/Fonts", folder);       // an app of iOS's has Mast's files there
+#else
         snprintf(path, sizeof path, "%s/Resources/Fonts", folder);
+#endif
         d = opendir(path);
     }
     if (!d) return;

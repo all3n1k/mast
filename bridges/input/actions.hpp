@@ -29,7 +29,7 @@ struct ActionFormat {
     DWORD size() const { return host->narrow ? (wide ? 588 : 328) : wide ? 600 : 336; }
     bool good() const { return at && number(0) == size() && number(4) == Action::size() && number(8) == number(12) * 4 && number(12) && actions(); }
     DWORD count() const { return number(12); }
-    uint8_t *actions() const { uint64_t v = 0; memcpy(&v, at + 16, p()); return reinterpret_cast<uint8_t *>(v); }
+    uint8_t *actions() const { return program_pointer(at + 16); }
     Action action(DWORD i) const { return { actions() + size_t{i} * Action::size() }; }
     DWORD buffer() const { return number(p() + 36); }
     LONG least() const { return static_cast<LONG>(number(p() + 40)); }
