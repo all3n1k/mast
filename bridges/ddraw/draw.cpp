@@ -408,7 +408,7 @@ void Draw::read_back(const RECT &box) {
 }
 void Draw::wait_shown(DWORD refreshes) {
     DWORD rate;
-    uint64_t at;
+    uint64_t at, close_by = 0;
     {
         Hold h(big);
         rate = now().rate;
@@ -417,13 +417,16 @@ void Draw::wait_shown(DWORD refreshes) {
         // From one to the next, so that being late once doesn't add up; but not for what is long ago.
         next_flip = next_flip && double(t) < double(next_flip) + period ? next_flip + uint64_t(period) : t;
         at = next_flip;
-        if (refreshes == 1 && rate >= rate_of(display().mode)) at = 0;  // the layer waits for the display itself
+        // The layer waits for the display itself when the display is as slow as the mode. That is taken for the wait only
+        // when it came close to the time: a display can refresh more often than it says (one that changes its rate does),
+        // and a layer with free pictures doesn't wait at all, and neither may make the program faster than its mode.
+        if (refreshes == 1 && rate >= rate_of(display().mode)) close_by = uint64_t(period / 4);
     }
     {
         std::unique_lock l(view->m);
         view->cv.wait_for(l, std::chrono::milliseconds(200), [&] { return view->done == view->want; });
     }
-    if (at) sleep_until(at);
+    if (now_ns() + close_by < at) sleep_until(at);
 }
 
 // The faces.
