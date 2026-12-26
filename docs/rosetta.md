@@ -16,7 +16,7 @@ tests in it, and Steam signs in and shows its pages.
 | **State** | Second stage, 24 December 2026: with the graphics engines and the libraries of others |
 | **Runs on** | Meant for macOS 15 and later on Apple silicon. Tried on macOS 27.4 only |
 | **Needs to build** | No certificate, no entitlement, no provisioning profile, nothing of the Keychain |
-| **A call of the API** | About 400 ns in a 64-bit program, 60 ns with [the shared gs](#two-ways-to-cross), 110 ns in a 32-bit one. The main build: 22 and 45 ns |
+| **A call of the API** | About 380 ns in a 64-bit program, 45 ns with [the shared gs](#two-ways-to-cross), 110 ns in a 32-bit one. The main build: 22 and 45 ns |
 | **Compiled by** | rustc, for tests. A build for others has to be [Rattle's own](#rattles-own-compiler) |
 
 **On this page:** [Build it](#build-it) · [Libraries and engines](#libraries-and-engines) · [How it differs](#how-it-differs) · [Two ways to cross](#two-ways-to-cross) · [What a call costs](#what-a-call-costs) · [Tests](#tests) · [What Rosetta doesn't do](#what-rosetta-doesnt-do) · [Not there yet](#not-there-yet) · [Rattle's own compiler](#rattles-own-compiler)
@@ -128,7 +128,21 @@ A 64-bit program finds its TEB by gs, and the Mac's functions find their thread 
   that reads another place of the TEB by gs itself finds the Mac's there, and one that writes there breaks the Mac's thread. One
   that moves its stack by the TEB's address and then reads the bounds by gs sees the old ones until its next call.
 
-So the second way is six times as fast and right for less. It is an option until more programs were tried with it.
+So the second way is eight times as fast and right for less. It is an option until more programs were tried with it. Deadlock is one that
+was: `set MAST_INTEL_GS=shared` in the game's entry of `choices.conf`, or `MAST_INTEL_GS=shared` in the environment.
+
+The way back into the program is a jump, to where the call goes on, which `SYSCALL` leaves in rcx. `IRETQ`, which can restore everything at once, is
+only for what isn't a plain return: a callback, an exception, a step, 32-bit code. **Under Rosetta threads wait for each other at it**: 8 ns
+in one thread, 51 in each of two, 111 in each of four. In Deadlock, which calls from a dozen threads, the main thread spent three
+quarters of its time there.
+
+A function of a bridge's, such as a method of Direct3D, is called without the runtime's lock, as in the main build. With the shared gs, in each of so many threads:
+
+| | 1 | 2 | 4 |
+| --- | --- | --- | --- |
+| With a jump and the lock | 43 | 177 | 607 |
+| With a jump, without the lock | 38 | 42 | 48 |
+| The main build | 25 | 21 | 22 |
 
 ## What Rosetta does at a signal
 

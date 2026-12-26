@@ -313,13 +313,18 @@ uint64_t x86_mode(uint64_t narrow) {
 // each call of the API, but a program that reads other places of the TEB by gs itself finds the Mac's there.
 int mast_intel_shares;
 
+// Set while one thread may write to another's words: who leaves without the runtime's lock looks at it, see `_mast_intel_end`.
+uint32_t mast_intel_arraying;
+
 // A thread's array of blocks of thread variables. The thread may be running the program, or be on its way: the runtime's lock is held.
 uint64_t mast_intel_array(uint64_t t, uint64_t array) {
     __atomic_store_n((uint64_t *)(F(t, THREAD_TEB) + 0x58), array, __ATOMIC_SEQ_CST);
     if (!mast_intel_shares || !F(t, I_READY)) return 0;
+    __atomic_store_n(&mast_intel_arraying, 1, __ATOMIC_SEQ_CST);
     uint64_t *state = (uint64_t *)(F(t, I_IMAGE) + W_STATE), now;
     while ((now = __atomic_load_n(state, __ATOMIC_SEQ_CST)) == WORDS_ON_THE_WAY || now == WORDS_LEAVING) sched_yield();
     if (now == WORDS_IN) __atomic_store_n((uint64_t *)(F(t, I_BASE) + 0x58), array, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&mast_intel_arraying, 0, __ATOMIC_SEQ_CST);
     return 0;
 }
 
