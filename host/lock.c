@@ -17,6 +17,8 @@
 
 // How often a thread looks again before it sleeps: most calls hold the lock for less time than sleeping and waking takes.
 enum { LOOKS = 128 };
+// OS_UNFAIR_LOCK_FLAG_ADAPTIVE_SPIN, whose name the headers keep from an app for iOS 17.
+enum { SPIN = 0x40000 };
 // Times are in 1024 ticks of the clock, about 43 microseconds on Apple silicon.
 static uint32_t late, given_up;
 
@@ -73,7 +75,7 @@ void mast_lock_wait(struct mast_lock *l) {
         __asm__ volatile("isb");
 #endif
     }
-    sleep_for(l, OS_UNFAIR_LOCK_FLAG_ADAPTIVE_SPIN);
+    sleep_for(l, SPIN);
 }
 // For who saw the lock free and came too late by a moment: another thread has only just taken it. One that sleeps now leaves the
 // lock's line to the others, which with many short calls is worth a quarter of what they do.
@@ -83,7 +85,16 @@ static void sleep_for(struct mast_lock *l, uint32_t how) {
     uint64_t s = __atomic_load_n(&l->sleepers, __ATOMIC_RELAXED), mine;
     do mine = count_of(s) ? s + 1 : made(now(), round_of(s), 1);
     while (!__atomic_compare_exchange_n(&l->sleepers, &s, mine, 0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED));
+#if defined(MAST_IOS)
+    // It came with iOS 18, and is a weak symbol for an app that runs on 17.4 too.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+    if (&os_unfair_lock_lock_with_flags) os_unfair_lock_lock_with_flags(&l->lock, how);
+    else os_unfair_lock_lock(&l->lock);
+#pragma clang diagnostic pop
+#else
     os_unfair_lock_lock_with_flags(&l->lock, how);
+#endif
     s = __atomic_load_n(&l->sleepers, __ATOMIC_RELAXED);
     do if (round_of(s) != round_of(mine) || !count_of(s)) return;
     while (!__atomic_compare_exchange_n(&l->sleepers, &s, count_of(s) == 1 ? made(0, round_of(s) + 1, 0) : s - 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED));

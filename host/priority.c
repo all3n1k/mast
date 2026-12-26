@@ -19,10 +19,16 @@
 static int game;
 // Whether a person wants the Mac's other work to come before this program's, see runtime/src/options.rt.
 static int low;
+#ifdef MAST_IOS
+static int as_on_mac;
+#endif
 static void look(void) {
     char path[2048];
     const char *wanted = getenv("MAST_GAME_PRIORITY");
     low = wanted && !strcmp(wanted, "low");
+#ifdef MAST_IOS
+    as_on_mac = wanted && !strcmp(wanted, "mac");
+#endif
     uint32_t size = sizeof path;
     game = !_NSGetExecutablePath(path, &size) && strstr(path, "/mast-host-game.app/") != NULL;
 }
@@ -52,6 +58,11 @@ void mast_thread_level(uint64_t given) {
     }
     qos_class_t class = level <= -15 ? QOS_CLASS_BACKGROUND : level < 0 ? QOS_CLASS_UTILITY : level >= 15 || (game && level > 0) ? QOS_CLASS_USER_INTERACTIVE
         : level > 0 || game ? QOS_CLASS_USER_INITIATED : QOS_CLASS_DEFAULT;
+#ifdef MAST_IOS
+    // One below the usual: Unreal's workers, which its drawing thread waits for. With iOS's utility class they may stay on
+    // the slow cores. MAST_GAME_PRIORITY=mac: as on the Mac.
+    if (level == -1 && !as_on_mac) class = QOS_CLASS_DEFAULT;
+#endif
     if (low && level > -15) class = level > 0 ? QOS_CLASS_DEFAULT : QOS_CLASS_UTILITY;
     if (pthread_set_qos_class_self_np(class, 0)) {
         thread_precedence_policy_data_t p = { level > 0 ? 16 : level < 0 ? -16 : 0 };
