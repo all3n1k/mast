@@ -280,7 +280,7 @@ fn run(s: &Mac, path: Wide, program: u64, work: bool, arguments: u64, count: u64
     // Its DLLs are all there before translations are looked up or made, and none has run.
     module::bind_program(s, m)?;
     // mast-translate translates what the program has loaded and runs none of it.
-    if given.translating { s.exit(crate::translations::make(s)); }
+    if given.translating { let made = crate::translations::make(s); crate::pe::ending(s); s.exit(made); }
     s.set_p(GIVEN_ARGUMENTS, given.arguments);
     s.set_p(GIVEN_ENVIRONMENT, given.environment);
     if !s.arm() && crate::translations::use_cached(s) { crate::translations::start_translating(s, given.arguments, given.environment, 0); }

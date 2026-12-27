@@ -48,6 +48,8 @@ fn settable(at: u64, size: u64) -> bool {
         if !(c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95) { return false; }
         i += 1;
     }
+    // How calls find the Mac's thread on Rosetta 2, which is no family: see docs/rosetta.md.
+    if size == 13 && starts(at, b"MAST_INTEL_GS") { return true; }
     let mut k = 0usize;
     while k < FAMILIES.len() {
         if size > FAMILIES[k].len() as u64 && starts(at, FAMILIES[k]) { return true; }

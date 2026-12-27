@@ -438,6 +438,17 @@ pub const CLR_TABLES: u64 = 0x638;
 pub const CLR: u64 = 0x640;
 /// The end of the highest memory that was given back, see `vm::allocate`.
 pub const GIVEN_BACK: u64 = 0x648;
+/// The files of images that the process shares with others, see `pe::map`.
+pub const SHARED_IMAGES: u64 = 0x660;
+/// When the process next looks whether it is calm, how long it waits after that, how much code there was then, and whether some was
+/// dropped, see `threads::calm`.
+pub const CALM_AT: u64 = 0x668;
+pub const CALM_STEP: u64 = 0x670;
+pub const CALM_MADE: u64 = 0x678;
+pub const CALM_DROPPED: u64 = 0x680;
+/// Whether an engine for graphics has drawn in a window of this process: it may be a game. One that draws only for others, as a
+/// browser's process for graphics does, is none.
+pub const DRAWS: u64 = 0x688;
 /// LockWindowUpdate's window, and the region of its surface that DCs would have drawn on, see `paint`.
 pub const LOCKED_WINDOW: u64 = 0x650;
 pub const LOCKED_AREA: u64 = 0x658;

@@ -293,8 +293,23 @@ If a check fails, the block is left before the instruction has done anything, an
   <img src="../assets/docs/code-cache-light.svg" width="100%" alt="The code cache has four generations: the oldest goes next, two are full, and the newest is being filled. When the newest has no room, every thread is held where a block begins, the oldest generation's blocks and the jumps into them are dropped, and what is needed again is translated again.">
 </picture>
 
-The memory for translated code is 512 MB, or what `MAST_CODE_CACHE` says, in four generations that fill in turn. Several threads translate side by side into
+The memory for translated code is 512 MB, or what `MAST_CODE_CACHE` says, in generations of 16 MB that fill in turn. Several threads translate side by side into
 memory of their own, and only putting a block into the cache takes the lock.
+
+- **What a calm program needs stays.** Most code is only for a program's start. From ten seconds on, a thread that is about to wait looks every two seconds
+  whether much new code was made. If not, the oldest generation goes, and its memory is the Mac's again, as is that of the decoded instructions. What is wanted
+  after all comes back from the translations on disk; if much does, the looks come half as often. A process that draws in a window of its own with the graphics
+  processor, as a game does, keeps all.
+- **The table of addresses grows.** It has 65,536 places of 16 bytes at first, and twice as many each time that half are taken, up to 4 million; and half as many once
+  old code went. Threads have its size in their record, which translated code looks at.
+- **`MAST_ALWAYS_CALM`** drops all code at each wait, for tests.
+
+### One image for all processes
+
+A program of several processes loads the same DLLs in each. Steam's `libcef.dll` alone has 222 MB, in seven processes. The first process that maps an image of 256 KB or more
+writes it, moved to its place, to a file of the session's; it and the others map that file, each for itself. A page is a process's own only once it writes there. The file is
+taken only for the same image: the same volume, file number, size and times. The last process that has it deletes it. The list of saved translations of an image
+is shared in the same way. `MAST_OWN_IMAGES` gives each process its own. `runtime/src/pe.rt`, `tests/processes/memory.sh`.
 
 ### Translations on disk
 
@@ -1767,6 +1782,8 @@ its questions are right.
 | Missing functions | An app that embeds Mast hears of each that a program calls | ● |
 | `MAST_TRACE` | Calls as they happen, all or those named | ● |
 | `MAST_JIT_STATS` | What the translator did, and what went to the interpreter | ● |
+| `MAST_OWN_IMAGES` | Each process has its images for itself | ● |
+| `MAST_ALWAYS_CALM` | Drops all translated code at each wait | ● |
 | Minidumps | Written for a program that asks | ◐ |
 | [Crash reports](#crash-reports) in `~/Library/Logs/Mast` | The exception, registers, calls, threads and DLLs, without the user's name | ● |
 | [`mast trace`](#traces) | The calls of each process in a file of its own | ● |

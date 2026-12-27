@@ -209,9 +209,12 @@ uint64_t x86_alias(uint64_t *t, uint64_t a, uint64_t b) { (void)t; (void)a; (voi
 uint64_t x86_ahead(uint64_t *t, const uint64_t *what) { (void)t; (void)what; return 0; }
 uint64_t x86_load(uint64_t *t, const void *at, uint64_t size, uint64_t low, const void *blocks, uint64_t bytes) {
     (void)t; (void)at; (void)size; (void)low; (void)blocks; (void)bytes; return 0; }
+uint64_t x86_load_kept(uint64_t *t, const void *at, uint64_t size, uint64_t low, const void *blocks, uint64_t bytes) {
+    (void)t; (void)at; (void)size; (void)low; (void)blocks; (void)bytes; return 0; }
 uint64_t x86_learn(uint64_t *t, uint64_t low, uint64_t extent, void *at, uint64_t size) { (void)t; (void)low; (void)extent; (void)at; (void)size; return 0; }
 uint64_t x86_version(void) { return 0; }
 uint64_t *x86_counts(void) { return NULL; }
 uint64_t x86_wants_collect(void) { return 0; }
+uint64_t x86_trim(uint64_t all) { (void)all; return 0; }
 uint64_t x86_collect(uint64_t t) { (void)t; return 0; }
 uint64_t x86_cache(uint64_t what) { (void)what; return 0; }

@@ -21,6 +21,24 @@
 #define RECORD_SCRATCH 16
 #define RECORD 40
 
+// The guest's general registers but for rbx and rsp.
+.macro general
+    mov rax, [rbx + RAX]
+    mov rcx, [rbx + RCX]
+    mov rdx, [rbx + RDX]
+    mov rbp, [rbx + RBP]
+    mov rsi, [rbx + RSI]
+    mov rdi, [rbx + RDI]
+    mov r8, [rbx + R8]
+    mov r9, [rbx + R9]
+    mov r10, [rbx + R10]
+    mov r11, [rbx + R11]
+    mov r12, [rbx + R12]
+    mov r13, [rbx + R13]
+    mov r14, [rbx + R14]
+    mov r15, [rbx + R15]
+.endm
+
 // mast_run_guest(thread): runs the guest from its registers on until the function that they enter returns, which is a call of
 // number 0. The stub with that call is the return address.
 .globl _mast_run_guest
@@ -47,6 +65,7 @@ Lrun:
     mov [rbx + I_HOST], rsp
     mov qword ptr [rbx + THREAD_IN_GUEST], 1
     call _mast_runtime_unlock
+Lunlocked:
     cmp qword ptr [rbx + I_READY], 0
     jne 1f
     mov rdi, rbx
@@ -99,21 +118,21 @@ Lentering:
 .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
     movups xmm\n, [rbx + XMM0 + 16 * \n]
 .endr
+    // Where a call goes on, which SYSCALL leaves in rcx: a jump goes there. Under Rosetta threads wait for each other at IRETQ, which takes
+    // 8 ns in one thread and 110 in each of four. A program that steps needs it, as its step begins behind it.
+    mov rax, [rbx + RIP]
+    cmp rax, [rbx + RCX]
+    jne Lgeneral
+    test dword ptr [rbx + CPU_FLAGS], 0x100
+    jnz Lgeneral
+    add rsp, 16
+    general
+    popfq
+    mov rsp, [rbx + RSP]
+    mov rbx, [rbx + RBX]
+    jmp rcx
 Lgeneral:
-    mov rax, [rbx + RAX]
-    mov rcx, [rbx + RCX]
-    mov rdx, [rbx + RDX]
-    mov rbp, [rbx + RBP]
-    mov rsi, [rbx + RSI]
-    mov rdi, [rbx + RDI]
-    mov r8, [rbx + R8]
-    mov r9, [rbx + R9]
-    mov r10, [rbx + R10]
-    mov r11, [rbx + R11]
-    mov r12, [rbx + R12]
-    mov r13, [rbx + R13]
-    mov r14, [rbx + R14]
-    mov r15, [rbx + R15]
+    general
     mov rbx, [rbx + RBX]
     iretq
 Lwhole:
@@ -311,6 +330,48 @@ _mast_intel_left:
 .globl _mast_intel_end
 _mast_intel_end:
     mov r12d, eax
+    // A function of a bridge's, of a 64-bit program: a game makes a million such calls a second from a dozen threads, so they go without
+    // the runtime's lock, as from Lfree in host/dispatch.s. Whoever stops a thread asks first, with SAFEPOINT, and looks at IN_GUEST after
+    // that; this says first that it is in guest code again, and looks at SAFEPOINT after that, at `_mast_intel_enters`.
+    cmp eax, STOP_SYSCALL
+    jne Llocked
+    mov r14d, [rbx + RAX]
+    mov ecx, r14d
+    shr ecx, 30
+    cmp ecx, 1
+    jne Llocked
+    cmp qword ptr [rbx + CPU_NARROW], 0
+    jne Llocked
+    mov rax, [rbx + THREAD_PROCESS]
+    cmp qword ptr [rax + PROCESS_TRACE], 0
+    jne Llocked
+    // With a tape the thread has the lock already.
+    mov eax, [rip + _mast_tape]
+    dec eax
+    cmp eax, 1
+    jbe Llocked
+    cmp dword ptr [rip + _mast_intel_shares], 0
+    je 1f
+    // Another thread that still saw the program's words here is done with this one, or it isn't and has the lock, see mast_intel_array.
+    mfence
+    cmp dword ptr [rip + _mast_intel_arraying], 0
+    jne Llocked
+    mov rax, [rbx + I_IMAGE]
+    mov rax, [rax + W_OWN + 0x58]
+    mov gs:[0x58], rax
+1:  mov [rbx + THREAD_EXPORT], r14
+    mov qword ptr [rbx + THREAD_IN_GUEST], 0
+    mov rdi, rbx
+    mov esi, r14d
+    and esi, 0x3FFFFFFF
+    call _mast_native_free
+    test rax, rax
+    jnz Llocked
+    mov [rbx + I_HOST], rsp
+    mov qword ptr [rbx + THREAD_IN_GUEST], 1
+    mfence
+    jmp Lunlocked
+Llocked:
     // 2: it runs no guest code while it waits for the lock, see host/dispatch.s.
     mov qword ptr [rbx + THREAD_IN_GUEST], 2
     call _mast_runtime_lock

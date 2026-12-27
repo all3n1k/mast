@@ -24,6 +24,11 @@ x86_64-w64-mingw32-gcc -O1 -Wall -static tests/threads/compat.c -o "$out/compat.
 case "${TARGET:-}" in x86_64*) way=rosetta ;; *) way= ;; esac
 "$mast" run "$out/compat.exe" $way || failed=$((failed + 1))
 
+# Thread variables read by gs itself. Rosetta has two ways to give a program its gs.
+x86_64-w64-mingw32-gcc -O2 -Wall -static tests/threads/slots.c -o "$out/slots.exe"
+"$mast" run "$out/slots.exe" || failed=$((failed + 1))
+case "${TARGET:-}" in x86_64*) MAST_INTEL_GS=own "$mast" run "$out/slots.exe" || failed=$((failed + 1)) ;; esac
+
 # Threads that ended give their memory back, which a 32-bit program would run out of first.
 for compiler in x86_64 i686; do
   $compiler-w64-mingw32-gcc -O1 -Wall -static tests/threads/many.c -o "$out/many-$compiler.exe"

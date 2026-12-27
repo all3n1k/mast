@@ -121,20 +121,25 @@ pub const DIRECT_FRAME: u64 = 0x2D0;
 pub const LOOKUP: u64 = 0x2E0;
 /// A table of what `tbl` wants for each of the 256 ways to take two words of one register and two of another, 16 bytes each.
 pub const WORDS: u64 = 0x2E8;
-/// As a shift, how many places it has. An address is looked for from the place that `lookup_place` gives.
+/// How many places it has, less one, times their size: it begins with 1 << LEAST_LOOKUP_BITS places, and `jit::grow` gives it twice
+/// as many when they are half taken, up to 1 << LOOKUP_BITS. A table that is small is all in use, where a large one had an
+/// address or two in each of its pages: Steam has seven processes that each took 64 MB for what goes into a few.
+pub const LOOKUP_MASK: u64 = 0x2F0;
 pub const LOOKUP_BITS: u64 = 22;
+pub const LEAST_LOOKUP_BITS: u64 = 16;
+const LOOKUP_MIX: u64 = 18;
 /// How far into the table, in bytes, the first place for an address is. Functions begin at multiples of 16, and those that a
 /// program has beside each other are beside each other here, 8 to a line of the cache: a program with thousands of them
 /// has what it calls in few lines and pages. The number of the page moves them within a page's worth, so that DLLs whose addresses are the
-/// same but for the high bits are apart, and the low four bits choose among sixteen parts of the table.
-pub fn lookup_place(rip: u64) -> u64 { let x = rip ^ (rip >> LOOKUP_PAGE); (x ^ (x << LOOKUP_BITS)) & LOOKUP_MASK }
+/// same but for the high bits are apart, and the low four bits choose among sixteen parts of the smallest table's worth.
+pub fn lookup_place(rip: u64, mask: u64) -> u64 { let x = rip ^ (rip >> LOOKUP_PAGE); (x ^ (x << LOOKUP_MIX)) & mask }
 const LOOKUP_PAGE: u64 = 12;
-const LOOKUP_MASK: u64 = ((1 << LOOKUP_BITS) - 1) << 4;
-/// The same as code: from `r` to x16, which may be the same register, with three instructions.
+/// The same as code: from `r` to x16, which may be the same register, with four instructions. It changes x17.
 pub fn put_lookup_place(c: &mut Code, r: u64) {
     c.put(logic(true, EOR, false, 16, r, r, LSR, LOOKUP_PAGE));
-    c.put(logic(true, EOR, false, 16, 16, 16, LSL, LOOKUP_BITS));
-    c.put(logic_mask(true, AND, 16, 16, mask(true, LOOKUP_MASK)));
+    c.put(memory(3, LOAD, 17, STATE, LOOKUP_MASK));
+    c.put(logic(true, EOR, false, 16, 16, 16, LSL, LOOKUP_MIX));
+    c.put(logic(true, AND, false, 16, 16, 17, LSL, 0));
 }
 pub const SHADOW_BYTES: u64 = 0x800;
 

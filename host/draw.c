@@ -440,10 +440,15 @@ typedef struct {
     CTFontRef font;
     int64_t ascent, descent, leading, height, average, widest, weight;
     uint64_t italic, underline, strike, pitch;
-    int16_t *widths;
-    uint64_t *kerning, kerned; // of G_KERNING, once asked for
-    int has_kerning;
+    int16_t *widths[256]; // by a character's high byte, each once one of its characters was asked for; -1 for what wasn't
 } Font;
+static int16_t *width_place(Font *ft, UniChar c) {
+    int16_t **some = &ft->widths[c >> 8];
+    if (!*some && (*some = malloc(256 * sizeof **some))) memset(*some, 0xFF, 256 * sizeof **some);
+    return *some ? *some + (c & 0xFF) : NULL;
+}
+// The pairs of G_KERNING, of the font that was asked for last: a program asks once for each, and Steam has 40 fonts of 270 KB.
+static struct { Font *of; uint64_t *pairs, count; } kerning;
 
 // Faces of Windows that the Mac lacks, and what stands in for them: Selawik, Carlito, Caladea and Inconsolata, which Mast
 // brings, have the widths of the ones that they are for.
@@ -595,8 +600,6 @@ static uint64_t font_new(FontAsk *ask) {
     ft->underline = ask->underline;
     ft->strike = ask->strike;
     ft->pitch = (CTFontGetSymbolicTraits(f) & kCTFontMonoSpaceTrait) ? 1 : 2;
-    ft->widths = malloc(65536 * sizeof(int16_t));
-    for (int i = 0; i < 65536; i++) ft->widths[i] = -1;
     // The average width is that of the lowercase letters and space, weighted as Windows did for its fonts.
     UniChar x = 'x';
     CGGlyph g;
@@ -766,8 +769,9 @@ static void font_outline(Font *ft, int64_t *o, UniChar *names) {
 // step changes by in 65536ths of a pixel. Only subtables of format 0, pairs along the line, as GDI has them; the table is
 // OpenType's (version 0) or Apple's (version 1.0).
 static uint64_t kerning_of(Font *ft, uint64_t **out) {
-    if (!ft->has_kerning) {
-        ft->has_kerning = 1;
+    if (kerning.of != ft) {
+        free(kerning.pairs);
+        kerning.of = ft; kerning.pairs = NULL; kerning.count = 0;
         CFDataRef d = CTFontCopyTable(ft->font, kCTFontTableKern, kCTFontTableOptionNoOptions);
         size_t n = d ? (size_t)CFDataGetLength(d) : 0;
         const uint8_t *p = d ? CFDataGetBytePtr(d) : NULL;
@@ -793,12 +797,12 @@ static uint64_t kerning_of(Font *ft, uint64_t **out) {
                 }
             }
             if (plain && characters) {
-                uint64_t *more = realloc(ft->kerning, (ft->kerned + pairs + 1) * sizeof *more);
-                if (more) ft->kerning = more;
+                uint64_t *more = realloc(kerning.pairs, (kerning.count + pairs + 1) * sizeof *more);
+                if (more) kerning.pairs = more;
                 for (uint32_t j = 0; more && j < pairs && at + head + 8 + 6 * (size_t)j + 6 <= n; j++) {
                     size_t q = at + head + 8 + 6 * (size_t)j;
                     uint16_t a = characters[U16(q)], b = characters[U16(q + 2)];
-                    if (a && b) more[ft->kerned++] = (uint64_t)a | (uint64_t)b << 16 | (uint64_t)(uint32_t)(int32_t)lround((int16_t)U16(q + 4) * k * 65536) << 32;
+                    if (a && b) more[kerning.count++] = (uint64_t)a | (uint64_t)b << 16 | (uint64_t)(uint32_t)(int32_t)lround((int16_t)U16(q + 4) * k * 65536) << 32;
                 }
             }
             if (length < head) break;
@@ -808,8 +812,8 @@ static uint64_t kerning_of(Font *ft, uint64_t **out) {
         free(characters);
         if (d) CFRelease(d);
     }
-    *out = ft->kerning;
-    return ft->kerned;
+    *out = kerning.pairs;
+    return kerning.count;
 }
 // The font that draws a character, and its glyph: the font's own, or the Mac's choice for it.
 static CTFontRef glyph_of(Font *ft, const UniChar *c, int n, CGGlyph *g) {
@@ -824,7 +828,8 @@ static CTFontRef glyph_of(Font *ft, const UniChar *c, int n, CGGlyph *g) {
     return (CTFontRef)CFRetain(ft->font);
 }
 static int64_t width_of(Font *ft, const UniChar *c, int n) {
-    if (n == 1 && ft->widths[c[0]] >= 0) return ft->widths[c[0]];
+    int16_t *known = n == 1 ? width_place(ft, c[0]) : NULL;
+    if (known && *known >= 0) return *known;
     CGGlyph g[2];
     CTFontRef f = glyph_of(ft, c, n, g);
     CGSize adv;
@@ -832,7 +837,7 @@ static int64_t width_of(Font *ft, const UniChar *c, int n) {
     CFRelease(f);
     int64_t w = (int64_t)lround(adv.width);
     if (c[0] == '\t' || c[0] < 32) w = 0;
-    if (n == 1) ft->widths[c[0]] = (int16_t)w;
+    if (known) *known = (int16_t)w;
     return w;
 }
 // Numbers from the top down, as glyphs of their own, for characters that a font lacks and that another of the Mac's has. A program
@@ -1331,13 +1336,14 @@ uint64_t mast_gdi(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
     // a: the font; b: a table's name, its first letter in the low byte, or 0 for a file of all of them; c gets it, in memory
     // of malloc's. Its size, or 0 for a table that the font hasn't got.
     case G_FONT_DATA: return a ? font_data(((Font *)a)->font, (uint32_t)b, (void **)c) : 0;
-    case G_KERNING: return a ? kerning_of((Font *)a, (uint64_t **)b) : 0; // b: where they are, kept with the font
+    case G_KERNING: return a ? kerning_of((Font *)a, (uint64_t **)b) : 0; // b: where they are, until the next font is asked for
     case G_FONT_OUTLINE: if (!a) return 0; font_outline((Font *)a, (int64_t *)b, (UniChar *)c); return 1;
     case G_BLIT_MAPPED: blit_mapped((Target *)a, (Mapped *)b); return 1;
     case G_FONT_NEW: return font_new((FontAsk *)a);
     case G_FONT_FREE: {
         Font *ft = (Font *)a;
-        if (ft) { CFRelease(ft->font); free(ft->widths); free(ft->kerning); free(ft); }
+        if (ft && kerning.of == ft) { free(kerning.pairs); memset(&kerning, 0, sizeof kerning); }
+        if (ft) { CFRelease(ft->font); for (int i = 0; i < 256; i++) free(ft->widths[i]); free(ft); }
         return 1;
     }
     case G_FONT_METRICS: {

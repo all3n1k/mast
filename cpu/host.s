@@ -595,6 +595,39 @@ _x86_answer:
 _x86_host_release:
     b _munmap
 
+// x86_host_renew(at, size, code): new memory in the place of some. In a process with pages of 4 KB madvise gives nothing back, whatever it
+// says. No mapping of MAP_JIT goes over another, so there the old one goes first, and another thread's memory may come between.
+.globl _x86_host_renew
+_x86_host_renew:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    mov x19, x0
+    mov x20, x1
+    cbnz x2, 1f
+    mov x2, #3
+    mov x3, #0x1012
+    b 2f
+1:  bl _munmap
+    mov x0, x19
+    mov x1, x20
+    mov x2, #7
+    mov x3, #0x1802
+2:  mov x4, #-1
+    mov x5, #0
+    bl _mmap
+    cmp x0, x19
+    cset x19, eq
+    b.eq 3f
+    cmn x0, #1
+    b.eq 3f
+    mov x1, x20
+    bl _munmap
+3:  mov x0, x19
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+
 .globl _x86_host_writable
 _x86_host_writable:
     cmp x0, #0

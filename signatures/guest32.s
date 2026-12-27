@@ -850,8 +850,14 @@ QUICK \name
 .irp name, WakeByAddressSingle, WakeByAddressAll, RtlWakeAddressSingle, RtlWakeAddressAll
 QUICK \name
     mfence
-    mov eax, fs:[0x30]
-    cmp dword ptr [eax + 0xF08], 0
+    mov eax, [esp + 4]
+    mov edx, eax
+    shr eax, 2
+    shr edx, 12
+    xor eax, edx
+    and eax, 1023
+    mov edx, fs:[0x30]
+    cmp dword ptr [edx + eax * 4 + 0x1000], 0
     jne 9f
     ret 4
 9:

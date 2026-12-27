@@ -87,7 +87,6 @@ pub const COUNTS: u64 = 112;
 const GEN_BASE: u64 = 128;
 const GEN_SIZE: u64 = 136;
 const GEN_NOW: u64 = 144;
-const GEN_BEGUN: u64 = 152;
 const WANT: u64 = 160;
 /// The first of the records of jumps that are free again.
 const CHAIN_FREE: u64 = 168;
@@ -137,7 +136,13 @@ const SERIALS: u64 = 640;
 /// How many addresses of instructions threads have breakpoints on by their debug registers, and those, see `breaks`.
 const BREAKS: u64 = 896;
 const MOST_BREAKS: u64 = 15;
-const RECORD: u64 = 1024;
+/// How many places the table has now, less one; a bit for each generation that has no block; and how many bytes of blocks were made.
+const LAST_PLACE: u64 = 1024;
+const EMPTY: u64 = 1032;
+const MADE: u64 = 1040;
+/// A bit for each generation whose memory `host::renew` lost.
+const LOST: u64 = 1048;
+const RECORD: u64 = 1056;
 const KNOWN_PLACES: u64 = 1 << 14;
 const KNOWN_RECORDS: u64 = 1 << 15;
 /// Of a record: the instruction's address, the 16 bytes there, and the instruction.
@@ -308,10 +313,11 @@ fn make() -> u64 {
     set(r.wrapping_add(GEN_BASE), cache);
     set(r.wrapping_add(GEN_SIZE), part);
     set(r.wrapping_add(GEN_NOW), 0);
-    set(r.wrapping_add(GEN_BEGUN), 1);
+    set(r.wrapping_add(EMPTY), (1u64 << (gens as u32)).wrapping_sub(2));
     set(r.wrapping_add(LOG), log);
     set(r.wrapping_add(INDEX), index);
     set(r.wrapping_add(TABLE), table);
+    set(r.wrapping_add(LAST_PLACE), (1 << translate::LEAST_LOOKUP_BITS) - 1);
     set(r.wrapping_add(CHAIN_AT), chains);
     set(r.wrapping_add(CHAIN_END), chains.wrapping_add(CHAINS << 4));
     set(r.wrapping_add(END), cache.wrapping_add(part.wrapping_mul(gens)).wrapping_add(EXIT_ROOM));
@@ -456,19 +462,58 @@ fn constant(c: &mut Code, d: u64, value: u64) {
 }
 fn jump(c: &mut Code, to: u64) { constant(c, 16, to); c.put(branch_register(16)); }
 
-fn slot(r: u64, rip: u64) -> u64 { translate::lookup_place(rip) >> 4 }
+fn slot(r: u64, rip: u64) -> u64 { translate::lookup_place(rip, last_place(r) << 4) >> 4 }
+fn last_place(r: u64) -> u64 { get(r.wrapping_add(LAST_PLACE)) }
+fn can_grow(r: u64) -> bool { last_place(r) < ENTRIES - 1 }
+/// What WANT is when the table is to grow, and nothing else is wanted.
+const ROOM: u64 = 2;
+/// What it is when `trim` asked.
+const LESS: u64 = 3;
+fn want_room(r: u64) { if get(r.wrapping_add(WANT)) == 0 { set(r.wrapping_add(WANT), ROOM); } }
+
+/// Gives the table twice as many places, with no thread in guest code. It stays where it is, as its memory was there from the
+/// start: what is never touched takes none. Each thread hears of the new size as it goes on, see `fresh_shadow`. False without
+/// memory for what was in it.
+fn grow(r: u64) -> bool { resize(r, last_place(r).wrapping_add(1) << 1) }
+/// The same for any size that has room for what is in it.
+fn resize(r: u64, size: u64) -> bool {
+    let (table, old) = (get(r.wrapping_add(TABLE)), last_place(r).wrapping_add(1));
+    let had = host::memory(old << 4);
+    if failed(had) { return false; }
+    host::copy(had, table, old << 4);
+    let mut i = 0u64;
+    while i < old << 1 { set(table.wrapping_add(i << 3), 0); i = i.wrapping_add(1); }
+    // As in `make`.
+    set(table.wrapping_add(8), get(r.wrapping_add(HERE)));
+    if size < old { host::renew(table.wrapping_add(size << 4), old.wrapping_sub(size) << 4, 0); }
+    set(r.wrapping_add(LAST_PLACE), size.wrapping_sub(1));
+    i = 0;
+    while i < old {
+        let from = had.wrapping_add(i << 4);
+        let key = get(from);
+        i = i.wrapping_add(1);
+        if key == 0 || key == GONE { continue; }
+        let mut to = slot(r, key);
+        while get(table.wrapping_add(to << 4)) != 0 { to = to.wrapping_add(1) & last_place(r); }
+        set(table.wrapping_add(to << 4), key);
+        set(table.wrapping_add(to << 4).wrapping_add(8), get(from.wrapping_add(8)));
+    }
+    set(r.wrapping_add(TOMBS), 0);
+    host::release(had, old << 4);
+    true
+}
 
 /// The place in the table of the guest's address, or 0.
 fn entry(r: u64, rip: u64) -> u64 {
     let table = get(r.wrapping_add(TABLE));
     let mut i = slot(r, rip);
     let mut tries = 0u64;
-    while tries < ENTRIES {
+    while tries <= last_place(r) {
         let e = table.wrapping_add(i << 4);
         let key = get(e);
         if key == rip { return e; }
         if key == 0 { return 0; }
-        i = (i.wrapping_add(1)) & (ENTRIES - 1);
+        i = (i.wrapping_add(1)) & last_place(r);
         tries = tries.wrapping_add(1);
     }
     0
@@ -510,7 +555,7 @@ fn insert(r: u64, rip: u64, code: u64, mine: u64) {
     let table = get(r.wrapping_add(TABLE));
     let mut i = slot(r, rip);
     let mut tries = 0u64;
-    while tries < ENTRIES {
+    while tries <= last_place(r) {
         let e = table.wrapping_add(i << 4);
         let key = get(e);
         if key == 0 || key == GONE {
@@ -519,11 +564,13 @@ fn insert(r: u64, rip: u64, code: u64, mine: u64) {
             host::fence();
             host::exchange_wide(e, key, get(e.wrapping_add(8)), rip, code | past);
             put_first(r, bucket(r, page_of(r, rip, code)), rip, mine);
-            // A table three quarters full is slow to search: the oldest generation goes.
-            if get(r.wrapping_add(LOG_COUNT)).wrapping_add(get(r.wrapping_add(TOMBS))) > (ENTRIES >> 2).wrapping_mul(3) { set(r.wrapping_add(WANT), 1); }
+            // A table three quarters full is slow to search: the oldest generation goes. One that can grow does when it is half full.
+            let taken = get(r.wrapping_add(LOG_COUNT)).wrapping_add(get(r.wrapping_add(TOMBS)));
+            if can_grow(r) { if taken > last_place(r) >> 1 { want_room(r); } }
+            else if taken > (ENTRIES >> 2).wrapping_mul(3) { set(r.wrapping_add(WANT), 1); }
             return;
         }
-        i = (i.wrapping_add(1)) & (ENTRIES - 1);
+        i = (i.wrapping_add(1)) & last_place(r);
         tries = tries.wrapping_add(1);
     }
 }
@@ -718,17 +765,38 @@ fn generation_end(r: u64) -> u64 { get(r.wrapping_add(GEN_BASE)).wrapping_add(ge
 fn room(r: u64) -> bool {
     if get(r.wrapping_add(WANT)) != 0 { return false; }
     if get(r.wrapping_add(AT)).wrapping_add(BLOCK_RECORD).wrapping_add(MOST_BLOCK) <= generation_end(r) { return true; }
-    let next = get(r.wrapping_add(GEN_NOW)).wrapping_add(1);
-    if next < get(r.wrapping_add(GENS)) && get(r.wrapping_add(GEN_BEGUN)) <= next {
+    let next = oldest_that(r, true);
+    if next != get(r.wrapping_add(GEN_NOW)) {
         host::writable(1);
         begin(r, next);
         host::writable(0);
-        set(r.wrapping_add(GEN_BEGUN), next.wrapping_add(1));
         return true;
     }
     set(r.wrapping_add(WANT), 1);
     false
 }
+
+fn is_empty(r: u64, g: u64) -> bool { (get(r.wrapping_add(EMPTY)) >> (g as u32)) & 1 != 0 }
+/// The generation that was filled first of those that have blocks and aren't being filled. If there is none, one that is empty.
+fn oldest(r: u64) -> u64 { let g = oldest_that(r, false); if g != get(r.wrapping_add(GEN_NOW)) { g } else { oldest_that(r, true) } }
+/// The first after the one being filled that is empty, or that isn't, or that one if there is no such.
+fn oldest_that(r: u64, empty: bool) -> u64 {
+    let (now, gens) = (get(r.wrapping_add(GEN_NOW)), get(r.wrapping_add(GENS)));
+    let mut g = now.wrapping_add(1) % gens;
+    while g != now { if is_empty(r, g) == empty && (get(r.wrapping_add(LOST)) >> (g as u32)) & 1 == 0 { return g; } g = g.wrapping_add(1) % gens; }
+    now
+}
+/// Whether the decoded instructions take so much that it is worth to give it back.
+fn many_known(r: u64) -> bool {
+    let known = get(r.wrapping_add(KNOWN));
+    known != 0 && get(r.wrapping_add(KNOWN_AT)).wrapping_sub(known) > 1 << 20
+}
+/// Whether there is something that `trim` can drop.
+fn can_trim(r: u64) -> bool { has_old(r) || many_known(r) }
+/// Whether there are blocks that it can drop.
+fn has_old(r: u64) -> bool { oldest_that(r, false) != get(r.wrapping_add(GEN_NOW)) }
+/// What of a generation's memory stays when its blocks go: its exits, of which the first generation's are everyone's.
+const STAYS_HERE: u64 = 0x4000;
 
 /// Goes on to fill the generation `g`, which has no block. The cache is writable.
 fn begin(r: u64, g: u64) {
@@ -736,6 +804,7 @@ fn begin(r: u64, g: u64) {
     let low = get(r.wrapping_add(GEN_BASE)).wrapping_add(get(r.wrapping_add(GEN_SIZE)).wrapping_mul(g));
     let exits = get(r.wrapping_add(EXITS)).wrapping_add(g.wrapping_mul(EXIT_TABLE));
     if get(exits) == 0 { put_exits(r, low, exits, get(r.wrapping_add(TABLE))); }
+    set(r.wrapping_add(EMPTY), get(r.wrapping_add(EMPTY)) & !(1 << (g as u32)));
     set(r.wrapping_add(GEN_NOW), g);
     set(r.wrapping_add(AT), low.wrapping_add(EXIT_ROOM));
 }
@@ -748,6 +817,7 @@ fn finish(r: u64, place: u64, length: u64, inner: u64) {
     set(place.wrapping_add(BLOCK_INNER_NODE), if apart { new_node(r) } else { 0 });
     set(place.wrapping_add(BLOCK_CHAINS), 0);
     set(place.wrapping_add(BLOCK_NEXT), size | (new_node(r) << 32));
+    set(r.wrapping_add(MADE), get(r.wrapping_add(MADE)).wrapping_add(size));
     set(r.wrapping_add(AT), place.wrapping_add(size));
 }
 
@@ -883,19 +953,19 @@ fn page_of(r: u64, rip: u64, code: u64) -> u64 {
 fn vacate(r: u64, e: u64) {
     let table = get(r.wrapping_add(TABLE));
     let mut i = e.wrapping_sub(table) >> 4;
-    let next = table.wrapping_add(((i.wrapping_add(1)) & (ENTRIES - 1)) << 4);
+    let next = table.wrapping_add(((i.wrapping_add(1)) & last_place(r)) << 4);
     set(e, GONE);
     // Whoever goes to the address 0 or 1 finds a place without any address by it, and the interpreter in it.
     set(e.wrapping_add(8), get(r.wrapping_add(HERE)));
     more(r, TOMBS);
     if get(next) != 0 { return; }
     let mut tries = 0u64;
-    while tries < ENTRIES {
+    while tries <= last_place(r) {
         let e = table.wrapping_add(i << 4);
         if get(e) != GONE { return; }
         set(e, 0);
         set(r.wrapping_add(TOMBS), get(r.wrapping_add(TOMBS)).wrapping_sub(1));
-        i = i.wrapping_sub(1) & (ENTRIES - 1);
+        i = i.wrapping_sub(1) & last_place(r);
         tries = tries.wrapping_add(1);
     }
 }
@@ -907,12 +977,12 @@ fn close_gap(r: u64, e: u64) {
     let mut hole = e.wrapping_sub(table) >> 4;
     let mut i = hole;
     loop {
-        i = i.wrapping_add(1) & (ENTRIES - 1);
+        i = i.wrapping_add(1) & last_place(r);
         let at = table.wrapping_add(i << 4);
         let key = get(at);
         if key == 0 { break; }
         // One whose search begins after the hole stays.
-        if key == GONE || (i.wrapping_sub(slot(r, key)) & (ENTRIES - 1)) < (i.wrapping_sub(hole) & (ENTRIES - 1)) { continue; }
+        if key == GONE || (i.wrapping_sub(slot(r, key)) & last_place(r)) < (i.wrapping_sub(hole) & last_place(r)) { continue; }
         let to = table.wrapping_add(hole << 4);
         set(to, key);
         set(to.wrapping_add(8), get(at.wrapping_add(8)));
@@ -1167,6 +1237,7 @@ pub fn wants_collect() -> u64 {
 
 /// x86_collect(state): drops the oldest generation of the cache and begins to fill it again. The runtime calls it
 /// with no other thread in guest code, since a thread in a dropped block would run code that is written over.
+/// When only the table of addresses wants room, it grows and nothing is dropped.
 /// The jumps that blocks of other generations made to its blocks go back to EXIT_BRANCH, and the jumps that its
 /// own blocks made are forgotten. It gives how many blocks it dropped.
 pub fn collect(_state: u64) -> u64 {
@@ -1174,13 +1245,20 @@ pub fn collect(_state: u64) -> u64 {
     if r == 0 || get(r.wrapping_add(OFF)) != 0 { return 0; }
     host::lock();
     if get(r.wrapping_add(WANT)) == 0 { host::unlock(); return 0; }
+    if get(r.wrapping_add(WANT)) == ROOM && grow(r) {
+        host::fence();
+        set(r.wrapping_add(WANT), 0);
+        host::unlock();
+        return 0;
+    }
     let base = get(r.wrapping_add(GEN_BASE));
     let size = get(r.wrapping_add(GEN_SIZE));
-    // The oldest is the one after the one being filled, or the first while some were never begun. One that was never
-    // begun has nothing to drop, and the next collection takes the one after it.
-    let now = get(r.wrapping_add(GEN_NOW));
-    let gens = get(r.wrapping_add(GENS));
-    let old = if get(r.wrapping_add(GEN_BEGUN)) < gens && now != 0 { 0 } else { now.wrapping_add(1) % gens };
+    // If there is none, the next is begun, and the next collection takes this one.
+    let old = oldest(r);
+    let less = get(r.wrapping_add(WANT)) == LESS;
+    if less && !has_old(r) { forget_known(r, true); set(r.wrapping_add(WANT), 0); host::unlock(); return 0; }
+    // All others may be lost.
+    if old == get(r.wrapping_add(GEN_NOW)) { set(r.wrapping_add(ENDS).wrapping_add(old << 3), get(r.wrapping_add(AT))); }
     let low = base.wrapping_add(size.wrapping_mul(old));
     let high = low.wrapping_add(size);
     let mut dropped = 0u64;
@@ -1236,10 +1314,10 @@ pub fn collect(_state: u64) -> u64 {
         }
         set(r.wrapping_add(HERES), 0);
     }
-    if get(r.wrapping_add(TOMBS)) > ENTRIES >> 3 {
+    if get(r.wrapping_add(TOMBS)) > last_place(r) >> 3 {
         let table = get(r.wrapping_add(TABLE));
         let mut i = 0u64;
-        while i < ENTRIES {
+        while i <= last_place(r) {
             let e = table.wrapping_add(i << 4);
             // Another that was dropped may move up here.
             if get(e) == GONE { close_gap(r, e); } else { i = i.wrapping_add(1); }
@@ -1247,16 +1325,16 @@ pub fn collect(_state: u64) -> u64 {
         set(r.wrapping_add(TOMBS), 0);
     }
     more(r, SERIALS.wrapping_add(old << 3));
-    begin(r, old);
+    if less {
+        set(r.wrapping_add(ENDS).wrapping_add(old << 3), 0);
+        let which = if host::renew(low.wrapping_add(STAYS_HERE), size.wrapping_sub(STAYS_HERE), 1) != 0 { EMPTY } else { LOST };
+        set(r.wrapping_add(which), get(r.wrapping_add(which)) | (1 << (old as u32)));
+        let places = last_place(r).wrapping_add(1);
+        if get(r.wrapping_add(LOG_COUNT)) < places >> 3 && places > 1 << translate::LEAST_LOOKUP_BITS { resize(r, places >> 1); }
+    } else { begin(r, old); }
     host::writable(0);
     // The decoded instructions go too, so that a program that makes code doesn't fill their room for good.
-    let known = get(r.wrapping_add(KNOWN));
-    if known != 0 {
-        let mut i = 0u64;
-        while i < KNOWN_PLACES { set(known.wrapping_add(i << 3), 0); i = i.wrapping_add(1); }
-        set(r.wrapping_add(KNOWN_AT), known.wrapping_add(KNOWN_PLACES << 3));
-    }
-    set(r.wrapping_add(GEN_BEGUN), gens);
+    forget_known(r, less);
     set(r.wrapping_add(COLLECTIONS), get(r.wrapping_add(COLLECTIONS)).wrapping_add(1));
     set(r.wrapping_add(DROPPED), get(r.wrapping_add(DROPPED)).wrapping_add(dropped));
     host::fence();
@@ -1265,9 +1343,40 @@ pub fn collect(_state: u64) -> u64 {
     dropped
 }
 
+/// No decoded instruction is known any more, with no thread in guest code; and with `back` their memory is the Mac's again.
+fn forget_known(r: u64, back: bool) {
+    let known = get(r.wrapping_add(KNOWN));
+    if known == 0 { return; }
+    let mut i = 0u64;
+    while i < KNOWN_PLACES { set(known.wrapping_add(i << 3), 0); i = i.wrapping_add(1); }
+    set(r.wrapping_add(KNOWN_AT), known.wrapping_add(KNOWN_PLACES << 3));
+    if back { host::renew(known.wrapping_add(KNOWN_PLACES << 3), KNOWN_RECORDS * KNOWN_SIZE, 0); }
+}
+
+/// x86_trim(): asks for the oldest generation to be dropped by the next `collect`, and its memory given back. False if there is
+/// none but the one being filled, or if something else is wanted. With `all`, for tests, that one goes too: the next is begun.
+pub fn trim(all: u64) -> u64 {
+    let r = get(host::global());
+    if r == 0 || get(r.wrapping_add(OFF)) != 0 { return 0; }
+    host::lock();
+    if all != 0 && get(r.wrapping_add(WANT)) == 0 && !has_old(r) {
+        let next = oldest_that(r, true);
+        if next != get(r.wrapping_add(GEN_NOW)) {
+            host::writable(1);
+            begin(r, next);
+            host::writable(0);
+        }
+    }
+    let good = get(r.wrapping_add(WANT)) == 0 && can_trim(r);
+    if good { set(r.wrapping_add(WANT), LESS); }
+    host::unlock();
+    if good { 1 } else { 0 }
+}
+
 /// x86_cache(what): facts of the cache, for tests and MAST_JIT_STATS. 0: collections; 1: blocks they dropped;
 /// 2: the budget in bytes; 3: blocks now; 4: the generation being filled; 5: blocks taken from files, see `load_ahead`;
-/// 6: blocks translated here; 7 and 8: how often a page's blocks were dropped, as it was written, and as asked.
+/// 6: blocks translated here; 7 and 8: how often a page's blocks were dropped, as it was written, and as asked; 9: how many
+/// bytes of blocks were made; 10: whether `trim` finds something.
 pub fn cache_facts(what: u64) -> u64 {
     let r = get(host::global());
     if r == 0 || get(r.wrapping_add(OFF)) != 0 { return 0; }
@@ -1281,6 +1390,8 @@ pub fn cache_facts(what: u64) -> u64 {
         6 => get(r.wrapping_add(TRANSLATED)),
         7 => get(r.wrapping_add(WRITTEN)),
         8 => get(r.wrapping_add(FORGOTTEN)),
+        9 => get(r.wrapping_add(MADE)),
+        10 => if can_trim(r) { 1 } else { 0 },
         _ => 0,
     }
 }
@@ -1384,6 +1495,7 @@ pub fn template(state: u64, to: u64, size: u64) -> u64 {
 /// code, so a look as a thread starts to is enough. `always` empties it anyway.
 pub fn fresh_shadow(cpu: Cpu, r: u64, always: bool) {
     cpu.set(translate::LOOKUP, get(r.wrapping_add(TABLE)));
+    cpu.set(translate::LOOKUP_MASK, last_place(r) << 4);
     cpu.set(translate::WORDS, get(r.wrapping_add(WORDS)));
     let epoch = get(r.wrapping_add(COLLECTIONS)).wrapping_add(1);
     if !always && cpu.get(translate::SHADOW_EPOCH) == epoch { return; }
@@ -1783,7 +1895,11 @@ const CHECKING_SIZE: u64 = CHECKING_PIECES + KEPT_PIECES * PIECE;
 /// gets there, so what never runs costs neither time nor room in the code cache. It gives how many blocks the file has,
 /// or 0 if it isn't a file of this translator. The pages of their guest code get CODE, so that a write there drops
 /// them, as it drops those in the cache.
-pub fn load_ahead(state: u64, at: u64, size: u64, low: u64, blocks: u64, bytes: u64) -> u64 {
+pub fn load_ahead(state: u64, at: u64, size: u64, low: u64, blocks: u64, bytes: u64) -> u64 { load_table(state, at, size, low, blocks, bytes, false) }
+/// x86_load_kept: the same, and it keeps the memory at `at` itself, with the 80 bytes before it. It is from a mapping that begins
+/// there, and `release` can have it.
+pub fn load_kept(state: u64, at: u64, size: u64, low: u64, blocks: u64, bytes: u64) -> u64 { load_table(state, at, size, low, blocks, bytes, true) }
+fn load_table(state: u64, at: u64, size: u64, low: u64, blocks: u64, bytes: u64, kept: bool) -> u64 {
     let r = translator();
     if r == 0 || get(r.wrapping_add(OFF)) != 0 || size < HEADER { return 0; }
     if get(at) != MAGIC || get(at.wrapping_add(8)) != version() { return 0; }
@@ -1800,9 +1916,9 @@ pub fn load_ahead(state: u64, at: u64, size: u64, low: u64, blocks: u64, bytes: 
         if failed(m) { return 0; }
         set(r.wrapping_add(CHECKING), m);
     }
-    let shelf = host::memory(SHELF.wrapping_add(size));
+    let shelf = if kept { at.wrapping_sub(SHELF) } else { host::memory(SHELF.wrapping_add(size)) };
     if failed(shelf) { return 0; }
-    host::copy(shelf.wrapping_add(SHELF), at, size);
+    if !kept { host::copy(shelf.wrapping_add(SHELF), at, size); }
     set(shelf.wrapping_add(SHELF_LOW), low);
     set(shelf.wrapping_add(SHELF_EXTENT), extent);
     set(shelf.wrapping_add(SHELF_LEFT), count);

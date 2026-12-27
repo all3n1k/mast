@@ -169,6 +169,7 @@ impl GuestMem for Fake { fn span(&self, at: u64, _size: u64, need: u64) -> Resul
 impl Vm for Fake {
     fn commit(&self, _at: u64, _size: u64) -> bool { false }
     fn decommit(&self, _at: u64, _size: u64) {}
+    fn renew(&self, _at: u64, _size: u64) {}
     fn map_file(&self, _at: u64, _size: u64, _file: u64, _offset: u64, _shared: bool) -> bool { false }
     fn flush_view(&self, _at: u64, _size: u64) -> bool { false }
     fn forget_code(&self, _at: u64, _size: u64) {}
@@ -177,6 +178,9 @@ impl Vm for Fake {
     fn show_clocks(&self) {}
     fn one_apart(&self, _at: u64) -> u64 { 0 }
     fn cache_full(&self) -> bool { false }
+    fn code_made(&self) -> u64 { 0 }
+    fn trim_code(&self, _all: bool) -> bool { false }
+    fn always_calm(&self) -> bool { false }
     fn collect_code(&self, _waited: u64, _last: u64) {}
     fn loaded_images(&self, _from: u64) {}
 }
@@ -387,6 +391,7 @@ impl Children for Fake {
     fn shut(&self, _file: u64) {}
     fn share(&self, _name: u64, _size: u64) -> Result<(u64, bool, u64), u64> { Err(2) }
     fn open_shared(&self, _name: u64) -> Result<(u64, u64), u64> { Err(2) }
+    fn shares_images(&self) -> bool { false }
     fn unshare(&self, _name: u64, _file: u64) {}
     fn anonymous(&self, _size: u64) -> Done { Err(2) }
     fn map_shared(&self, _file: u64, _size: u64) -> Done { Err(12) }
