@@ -138,6 +138,53 @@ pub fn CryptUnprotectData<S: Sys>(s: &S, from: u64, description: u64, secret: u6
     Ok(r)
 }
 
+/// The file of a secret that a program keeps in its container by a label: `.mast.cng.` and what HMAC-SHA-256 makes of the label under the
+/// container's key, or 0 without that key. No program sees files of such names.
+fn secret_name<S: Sys>(s: &S, label: (u64, u64)) -> u64 {
+    let k = key(s);
+    if k == 0 { return 0; }
+    let tag = scratch(s, 32);
+    s.digest(3, k, 32, label.0, label.1, tag);
+    let mut b = Buffer::new(s);
+    b.text(b".mast.cng.");
+    for i in 0..4u64 { b.hex(peek(tag + 8 * i), 16, false); }
+    b.ended()
+}
+/// Keeps bytes under a label for every program of the container, sealed as CryptProtectData's are: 12 bytes that no other has, the
+/// tag's 16, and the bytes; the label counts for the tag. Without `replace` one that is there stays. Some(false) says that.
+pub fn keep_secret<S: Sys>(s: &S, label: (u64, u64), at: u64, n: u64, replace: bool) -> Option<bool> {
+    let name = secret_name(s, label);
+    if name == 0 { return None; }
+    let sealed = scratch(s, AROUND + n);
+    s.random(sealed, 12);
+    if !seal(s, label.0, label.1, (0, 0), sealed, sealed + 12, at, n, sealed + AROUND, false) { return None; }
+    // Written whole under another name first, as the container's key is.
+    let random = scratch(s, 8);
+    s.random(random, 8);
+    let (root, other) = (s.p(ROOT_OVERLAY), self::name(s, peek(random) | 1));
+    let file = s.open(root, other, O_BOTH | O_CREATE).ok()?;
+    let good = s.secure(secure::OWN_FILE, file, 0, 0, 0, 0, 0) != 0 && s.write(file, sealed, AROUND + n, Some(0)) == Ok(AROUND + n);
+    s.close(file);
+    let r = if !good { None } else if replace { s.rename(root, other, root, name).ok().map(|_| true) } else {
+        match s.link(root, other, root, name) { Ok(_) => Some(true), Err(17) => Some(false), Err(_) => None }
+    };
+    let _ = s.remove(root, other, false);
+    r
+}
+/// The bytes that were kept under a label.
+pub fn kept_secret<S: Sys>(s: &S, label: (u64, u64)) -> Option<(u64, u64)> {
+    let name = secret_name(s, label);
+    if name == 0 { return None; }
+    let file = s.open(s.p(ROOT_OVERLAY), name, O_READ).ok()?;
+    let at = scratch(s, 65536);
+    let got = s.read(file, at, 65536, Some(0)).unwrap_or(0);
+    s.close(file);
+    if got < AROUND || got == 65536 { return None; }
+    let open = scratch(s, got);
+    if seal(s, label.0, label.1, (0, 0), at, at + 12, at + AROUND, got - AROUND, open, true) { Some((open, got - AROUND)) } else { None }
+}
+pub fn drop_secret<S: Sys>(s: &S, label: (u64, u64)) { let name = secret_name(s, label); if name != 0 { let _ = s.remove(s.p(ROOT_OVERLAY), name, false); } }
+
 /// Memory in place, in whole blocks of 16 bytes: with a key of this process alone, or for flags 1 and 2, other processes and
 /// the same logon, with one that comes from the container's.
 fn memory<S: Sys>(s: &S, at: u64, n: u64, flags: u64, open: bool) -> Answer {

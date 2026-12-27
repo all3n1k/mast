@@ -180,6 +180,7 @@ fn wait_in<S: Sys>(s: &S, list: u64, count: u64, all: bool, end: u64, alertable:
     let mut i = 0u64;
     while i < count { let o = peek(list + 8 * i); poke(o + COUNT, peek(o + COUNT) + 1); i += 1; }
     let mut polled = 1000u64;
+    let mut looked = false;
     let result = loop {
         if alertable && s.t(APCS) != 0 { break USER_APC; }
         if let Some(r) = ended(s, list, count, all) { break r; }
@@ -188,6 +189,7 @@ fn wait_in<S: Sys>(s: &S, list: u64, count: u64, all: bool, end: u64, alertable:
         // Another process can't wake it: it looks again in a while, sooner at first.
         if crate::shared_object::any_shared(list, count) { units = least(units, polled); polled = least(2 * polled, crate::shared_object::POLL); }
         if units == 0 { if left(s, end) == 0 { break TIMEOUT; } continue; }
+        if !looked { looked = true; if crate::threads::calm(s) { continue; } }
         poke32(s.thread() + WAKE, 0);
         enlist(s, list, count, true);
         s.block(s.thread() + WAKE, units);
@@ -496,6 +498,10 @@ pub fn keyed<S: Sys>(s: &S, number: u64, key: u64, release: bool, limit: u64) ->
     Ok(if wait_key(s, mine | key, deadline(s, limit)) { SUCCESS } else { TIMEOUT })
 }
 
+/// The number of threads that wait at this address, or at another with the same place. Games wake an address thousands of times a second
+/// that nobody waits for, while other threads wait elsewhere: `signatures/guest.s` looks here, and most of those don't take the lock.
+fn waiters_at<S: Sys>(s: &S, at: u64) -> u64 { s.p(PEB) + crate::process::WAITERS + 4 * ((at >> 2 ^ at >> 12) & 1023) }
+
 /// WaitOnAddress: whether the value at `at` of `size` bytes is still the one at `compare`, and if so a wait for a
 /// wake of that address. It tells whether the wait ended other than by its limit.
 pub fn wait_address<S: Sys>(s: &S, at: u64, compare: u64, size: u64, limit: u64) -> Result<Option<bool>, Fault> {
@@ -504,7 +510,7 @@ pub fn wait_address<S: Sys>(s: &S, at: u64, compare: u64, size: u64, limit: u64)
     let expected = read(s.span(compare, size, READ)?);
     let place = s.span(at, size, READ)?;
     // Counted before it looks: who changes the value looks at the count after that, see `signatures/guest.s`.
-    let count = s.p(PEB) + crate::process::OWN_IN_PEB + 8 + if s.narrow() { 0x3000 } else { 0 };
+    let count = waiters_at(s, at);
     let add = |n: u64| { loop { let v = peek32(count); if s.exchange(count, 4, v, v.wrapping_add(n) & 0xFFFFFFFF) { break; } } };
     add(1);
     let r = if read(place) != expected { true } else { wait_key(s, at, deadline(s, limit)) };

@@ -44,6 +44,9 @@ pub fn memory(size: u64) -> u64 { 0 }
 pub fn table(size: u64) -> u64 { 0 }
 pub fn ends() -> u64 { 0 }
 pub fn release(at: u64, size: u64) -> u64 { 0 }
+/// Gives back what these pages hold: they are new memory after it, of MAP_JIT if `code` isn't 0. 0 if they are the Mac's for something
+/// else now, and not to be touched any more.
+pub fn renew(at: u64, size: u64, code: u64) -> u64 { 0 }
 /// Whether this thread may write code now, or run it.
 pub fn writable(on: u64) -> u64 { 0 }
 pub fn copy(to: u64, from: u64, size: u64) -> u64 { 0 }

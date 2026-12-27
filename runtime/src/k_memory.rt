@@ -254,17 +254,24 @@ pub fn ResetWriteWatch<S: Sys>(s: &S, at: u64, size: u64) -> Answer {
     Ok(0)
 }
 
-/// DiscardVirtualMemory: what the pages hold may go, and here it stays, which the page allows.
+/// DiscardVirtualMemory: what the pages hold goes, and they stay the program's. Browsers give back most of their memory this way.
 pub fn DiscardVirtualMemory<S: Sys>(s: &S, at: u64, size: u64) -> Answer {
+    let r = kept(s, at, size)?;
+    if r == 0 { crate::vm::discard(s, at, size); }
+    Ok(r)
+}
+/// Whether the range is one that these functions take.
+fn kept<S: Sys>(s: &S, at: u64, size: u64) -> Answer {
     if at & (PAGE - 1) != 0 || size & (PAGE - 1) != 0 || size == 0 { return Ok(ERROR_BAD_PARAMETER); }
     Ok(if s.span(at, size, WRITE).is_err() { ERROR_INVALID_ADDRESS_32 } else { 0 })
 }
 pub fn OfferVirtualMemory<S: Sys>(s: &S, at: u64, size: u64, priority: u64) -> Answer {
     if priority & 0xFFFFFFFF < 1 || priority & 0xFFFFFFFF > 4 { return Ok(ERROR_BAD_PARAMETER); }
-    DiscardVirtualMemory(s, at, size)
+    // What it holds may go until ReclaimVirtualMemory, and here it stays.
+    kept(s, at, size)
 }
 /// ReclaimVirtualMemory: nothing was thrown away.
-pub fn ReclaimVirtualMemory<S: Sys>(s: &S, at: u64, size: u64) -> Answer { DiscardVirtualMemory(s, at, size) }
+pub fn ReclaimVirtualMemory<S: Sys>(s: &S, at: u64, size: u64) -> Answer { kept(s, at, size) }
 /// PrefetchVirtualMemory: ranges of an address and a size that will be used soon. It is a hint, and the Mac reads
 /// ahead by itself.
 pub fn PrefetchVirtualMemory<S: Sys>(s: &S, h: u64, count: u64, ranges: u64, flags: u64) -> Answer {

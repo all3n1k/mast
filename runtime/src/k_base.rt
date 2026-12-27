@@ -942,7 +942,7 @@ fn heritable<S: Sys>(s: &S, inherit: u64, h: u64) -> Answer {
     Ok(h)
 }
 pub fn opened<S: Sys>(s: &S, kind: u64, name: Wide) -> Answer {
-    let name = if name.starts(b"Global\\") { name.from(7) } else if name.starts(b"Local\\") { name.from(6) } else { name };
+    let name = object::full_name(s, name);
     match object::named(s, name) {
         Some(o) => if peek(o + object::TYPE) == kind { object::open(s, o) } else { fail(s, ERROR_BAD_HANDLE) },
         // One that another process of the session has.
@@ -1256,7 +1256,7 @@ pub fn new_section<S: Sys>(s: &S, h: u64, protect: u64, size: u64, name: Wide) -
 /// The name of a section's file in the session folder: a hash of its name, in which case matters as it does on
 /// Windows.
 fn shared_name<S: Sys>(s: &S, name: Wide) -> u64 {
-    let name = if name.starts(b"Global\\") { name.from(7) } else if name.starts(b"Local\\") { name.from(6) } else { name };
+    let name = object::full_name(s, name);
     let mut h = 0xCBF29CE484222325u64;
     let mut i = 0u64;
     while i < name.count {
@@ -1322,9 +1322,8 @@ fn shared_section<S: Sys>(s: &S, name: Wide) -> Answer {
     Ok(handle)
 }
 pub fn open_section<S: Sys>(s: &S, name: Wide) -> Answer {
-    let bare = if name.starts(b"Global\\") { name.from(7) } else if name.starts(b"Local\\") { name.from(6) } else { name };
-    if object::named(s, bare).is_some() { return opened(s, SECTION, name); }
-    shared_section(s, bare)
+    if object::named(s, object::full_name(s, name)).is_some() { return opened(s, SECTION, name); }
+    shared_section(s, name)
 }
 
 /// Partial: of the security attributes' descriptor only whether there is a DACL counts. A section of a file that has a name is one other processes

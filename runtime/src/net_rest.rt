@@ -663,6 +663,9 @@ pub fn RtlEthernetStringToAddressA<S: Sys>(s: &S, at: u64, end: u64, to: u64) ->
 pub fn ParseNetworkString<S: Sys>(s: &S, text: u64, types: u64, info: u64, port: u64, prefix: u64) -> Answer {
     if text == 0 { return Ok(BAD_PARAMETER); }
     let w = s.wide(text)?;
+    parse(s, w, types, info, port, prefix)
+}
+pub fn parse<S: Sys>(s: &S, w: Wide, types: u64, info: u64, port: u64, prefix: u64) -> Answer {
     if info != 0 { s.clear(info, 528)?; }
     if port != 0 { s.w16(port, 0)?; }
     if prefix != 0 { s.w8(prefix, 255)?; }

@@ -64,6 +64,13 @@ static void modes() {
     CHECK(n > 3); CHECK(small.dmPelsWidth == 1280);
     DEVMODEA a = {}; a.dmSize = sizeof a;
     CHECK(EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &a)); IS(a.dmPelsWidth, d.dmPelsWidth); IS(a.dmDisplayFrequency, d.dmDisplayFrequency);
+    // A program that forgot dmSize has what was on its stack there.
+    for (WORD size : { 0, 1, 8, 64, 123, 0x7788 }) {
+        DEVMODEA forgot; memset(&forgot, 0x40, sizeof forgot); forgot.dmSize = size; forgot.dmDriverExtra = 0;
+        CHECK(EnumDisplaySettingsA("\\\\.\\DISPLAY1", ENUM_CURRENT_SETTINGS, &forgot)); IS(forgot.dmPelsWidth, d.dmPelsWidth); IS(forgot.dmPelsHeight, d.dmPelsHeight);
+        DEVMODEW wide; memset(&wide, 0x40, sizeof wide); wide.dmSize = size; wide.dmDriverExtra = 0;
+        CHECK(EnumDisplaySettingsW(L"\\\\.\\DISPLAY1", ENUM_CURRENT_SETTINGS, &wide)); IS(wide.dmPelsWidth, d.dmPelsWidth); IS(wide.dmPelsHeight, d.dmPelsHeight);
+    }
     CHECK(!EnumDisplaySettingsW(L"\\\\.\\DISPLAY9", ENUM_CURRENT_SETTINGS, &m));
 
     HWND w = window(L"Modes", 0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 300, 200, RGB(0, 0, 255));

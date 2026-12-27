@@ -138,6 +138,7 @@ mast_start_waiter runtime::host::start_waiter i>i
 mast_deliver runtime::host::deliver i>i
 mast_events_start runtime::host::mast_events_start i>i
 mast_log runtime::host::mast_log ii>i
+mast_trace_held runtime::host::mast_trace_held i>i
 tape_confine runtime::host::mast_confine iiii>i
 mast_own_key runtime::host::mast_own_key i>i
 tape_offline runtime::host::mast_offline >i
@@ -172,6 +173,7 @@ CCHmac runtime::host::CCHmac iiiiii>i
 posix_spawnattr_set_qos_class_np runtime::host::posix_spawnattr_set_qos_class_np ii>i
 x86_ahead runtime::host::x86_ahead ii>i
 x86_load runtime::host::x86_load iiiiii>i
+x86_load_kept runtime::host::x86_load_kept iiiiii>i
 x86_learn runtime::host::x86_learn iiiii>i
 x86_version runtime::host::x86_version >i
 tape_main_display runtime::host::CGMainDisplayID >i
@@ -182,6 +184,7 @@ tape_msync runtime::host::msync iii>i
 x86_counts runtime::host::x86_counts >i
 x86_wants_collect runtime::host::x86_wants_collect >i
 x86_collect runtime::host::x86_collect i>i
+x86_trim runtime::host::x86_trim i>i
 x86_cache runtime::host::x86_cache i>i
 tape_sleep_on runtime::host::mast_sleep_on ii>i
 tape_wake runtime::host::mast_wake i>i

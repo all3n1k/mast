@@ -233,6 +233,33 @@ pub fn release<S: Sys>(s: &S, object: u64) {
 }
 
 /// An object of this type that has this name.
+/// The name that an object has among all that this process can see, as `named` and `set_name` and the files that processes share have it:
+/// `Global\name` for one of the whole machine, which `\BaseNamedObjects\name` is too, and the bare name for one of the session, which
+/// `Local\name` and `\Sessions\1\BaseNamedObjects\name` are. The two are different objects. Services are in session 0, whose own
+/// objects are the machine's.
+pub fn full_name<S: Sys>(s: &S, name: crate::own::Wide) -> crate::own::Wide {
+    let mut n = name;
+    let mut session = !crate::services::serves(s);
+    if n.starts(b"\\BaseNamedObjects\\") { n = n.from(18); session = false; }
+    else if n.starts(b"\\Sessions\\") {
+        let rest = n.from(10);
+        let rest = rest.from(rest.find(92));
+        if rest.starts(b"\\BaseNamedObjects\\") { session = n.get(10) != 48; n = rest.from(18); }
+    }
+    if n.starts(b"Global\\") { n = n.from(7); session = false; }
+    else if n.starts(b"Local\\") { n = n.from(6); }
+    else if n.starts(b"Session\\") {
+        let rest = n.from(8);
+        let bar = rest.find(92);
+        if bar != 0 && bar < rest.count { session = n.get(8) != 48; n = rest.from(bar + 1); }
+    }
+    if session || n.count == 0 { return n; }
+    let mut b = crate::own::Buffer::new(s);
+    b.ascii(b"Global\\");
+    b.wide(n);
+    b.done()
+}
+/// The object of this process with a full name, see `full_name`.
 pub fn named<S: Sys>(s: &S, name: crate::own::Wide) -> Option<u64> {
     if name.count == 0 { return None; }
     let mut i = 0u64;

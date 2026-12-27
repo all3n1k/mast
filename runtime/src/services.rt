@@ -512,6 +512,12 @@ fn own<S: Sys>(s: &S, name: Wide) -> u64 {
     }
     last
 }
+/// Whether this process was started as a service. It is in the table before its first thread runs.
+pub fn serves<S: Sys>(s: &S) -> bool {
+    let place = crate::k_process::kept(s, crate::k_process::SERVES);
+    if peek(place) == 0 { poke(place, if own(s, NOTHING) != 0 { 2 } else { 1 }); }
+    peek(place) == 2
+}
 /// StartServiceCtrlDispatcher: ServiceMain on a thread of its own, and this thread hands out the controls until the
 /// service has stopped. A program that isn't started as a service gets ERROR_FAILED_SERVICE_CONTROLLER_CONNECT.
 fn dispatch<S: Sys>(s: &S, list: u64, narrow: bool) -> Answer {

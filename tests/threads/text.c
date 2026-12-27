@@ -17,6 +17,29 @@ typedef void *(__cdecl *Copy)(void *, const void *, size_t);
 typedef void *(__cdecl *Set)(void *, int, size_t);
 typedef void *(__cdecl *Find)(const void *, int);
 typedef int (__cdecl *Of)(double);
+typedef int (__cdecl *CopySafe)(void *, size_t, const void *, size_t);
+typedef void *(NTAPI *Move)(void *, const void *, size_t);
+typedef void (NTAPI *FillOf)(void *, size_t, int);
+typedef void (NTAPI *Clear)(void *, size_t);
+// Threads that copy at once, each between two places of its own: nanoseconds for each copy.
+static Copy copies; static volatile LONG begun, ended; static volatile LONG64 copied;
+static DWORD WINAPI copier(void *size) {
+    char *a = VirtualAlloc(NULL, 1 << 17, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE), *b = a + (1 << 16); LONG64 n = 0;
+    memset(a, 1, 1 << 17);
+    while (!begun) SwitchToThread();
+    for (; !ended; n += 16) for (int i = 0; i < 16; i++) copies(a, b, (size_t)size);
+    InterlockedAdd64(&copied, n);
+    VirtualFree(a, 0, MEM_RELEASE);
+    return 0;
+}
+static double at_once(int threads, size_t size) {
+    HANDLE h[8]; LARGE_INTEGER f, x, y; QueryPerformanceFrequency(&f); begun = ended = 0; copied = 0;
+    for (int i = 0; i < threads; i++) h[i] = CreateThread(NULL, 0, copier, (void *)size, 0, NULL);
+    Sleep(30); QueryPerformanceCounter(&x); begun = 1; Sleep(100); ended = 1;
+    for (int i = 0; i < threads; i++) { WaitForSingleObject(h[i], INFINITE); CloseHandle(h[i]); }
+    QueryPerformanceCounter(&y);
+    return (double)(y.QuadPart - x.QuadPart) * 1e9 * threads / (double)f.QuadPart / (double)copied;
+}
 static int sign(int x) { return (x > 0) - (x < 0); }
 static uint32_t seed = 7;
 static unsigned any(void) { seed = seed * 1103515245 + 12345; return seed >> 16 & 0x7FFF; }
@@ -34,6 +57,9 @@ int main(void) {
 #define GET(type, name) type p_##name = (type)(void *)GetProcAddress(m, #name); if (!p_##name) { printf("no " #name "\n"); return 1; }
     GET(Length, strlen) GET(Length, wcslen) GET(Compare, strcmp) GET(Compare, wcscmp) GET(CompareN, wcsncmp) GET(CompareN, strncmp) GET(CompareN, memcmp)
     GET(Copy, memcpy) GET(Copy, memmove) GET(Set, memset) GET(Find, strchr) GET(Find, wcschr) GET(Of, _finite) GET(Of, _isnan)
+    CopySafe p_memcpy_s = (CopySafe)(void *)GetProcAddress(LoadLibraryW(L"ucrtbase.dll"), "memcpy_s"), p_memmove_s = (CopySafe)(void *)GetProcAddress(LoadLibraryW(L"ucrtbase.dll"), "memmove_s");
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    Move p_move = (Move)(void *)GetProcAddress(kernel, "RtlMoveMemory"); FillOf p_fill = (FillOf)(void *)GetProcAddress(kernel, "RtlFillMemory"); Clear p_clear = (Clear)(void *)GetProcAddress(kernel, "RtlZeroMemory");
     // Two pages of each, and after them one that can't be read.
     uint8_t *a = VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE), *b = VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     DWORD old;
@@ -78,7 +104,7 @@ int main(void) {
         odd[n] = 0;
         check(p_wcslen(odd) == (size_t)n, "wcslen at an odd place", n, 0, 0);
     }
-    static const int sizes[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 47, 48, 63, 64, 65, 100, 127, 128, 129, 1000, 4095, 4096, 4097, 5000 };
+    static const int sizes[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 47, 48, 63, 64, 65, 79, 80, 81, 95, 96, 97, 100, 111, 112, 113, 127, 128, 129, 143, 144, 145, 159, 160, 161, 191, 192, 193, 255, 256, 257, 511, 512, 513, 1000, 4095, 4096, 4097, 5000 };
     for (int k = 0; k < (int)(sizeof sizes / sizeof *sizes); k++) {
         int n = sizes[k];
         for (int o = 0; o < 17; o++) {
@@ -88,14 +114,37 @@ int main(void) {
             check(p_memcpy(q, p, n) == q, "memcpy's result", n, o, 0);
             int same = 1; for (int i = 0; i < n; i++) same &= p[i] == q[i];
             check(same && q[-1] == 0x5A, "memcpy", n, o, 0);
+            // The same comparison: equal, and with one byte that isn't at every place.
+            check(p_memcmp(p, q, n) == 0, "memcmp of the same", n, o, 0);
+            for (int i = 0; i < n; i += n < 300 ? 1 : 1 + any() % 61) {
+                uint8_t x = q[i]; q[i] ^= (uint8_t)(1 + any() % 255);
+                // What comes after it doesn't count.
+                uint8_t last = q[n - 1]; if (i < n - 1) q[n - 1] ^= 0xFF;
+                check(sign(p_memcmp(p, q, n)) == (p[i] < q[i] ? -1 : 1) && p_memcmp(p, q, i) == 0, "memcmp", n, o, i);
+                if (i < n - 1) q[n - 1] = last;
+                q[i] = x;
+            }
+            // The other names.
+            if (p_memcpy_s) {
+                memset(q, 0, n);
+                check(p_memcpy_s(q, n, p, n) == 0 && !memcmp(p, q, n), "memcpy_s", n, o, 0);
+                memset(q, 0, n);
+                check(p_memmove_s(q, n + 9, p, n) == 0 && !memcmp(p, q, n) && q[-1] == 0x5A, "memmove_s", n, o, 0);
+            }
+            memset(q, 0, n); p_move(q, p, n);
+            check(!memcmp(p, q, n) && q[-1] == 0x5A, "RtlMoveMemory", n, o, 0);
+            p_fill(q, n, 0x1A7); same = 1; for (int i = 0; i < n; i++) same &= q[i] == 0xA7;
+            check(same && q[-1] == 0x5A, "RtlFillMemory", n, o, 0);
+            p_clear(q, n); same = 1; for (int i = 0; i < n; i++) same &= q[i] == 0;
+            check(same && q[-1] == 0x5A, "RtlZeroMemory", n, o, 0);
             // Within the same place, to both sides.
-            for (int by = -40; by <= 40; by++) {
+            for (int by = -100; by <= 100; by += by < -40 || by >= 40 ? 7 : 1) {
                 uint8_t *s = a + 0x800 + o;
-                for (int i = -64; i < n + 64; i++) s[i] = (uint8_t)any();
-                for (int i = -64; i < n + 64; i++) want[i + 64] = s[i];
-                for (int i = 0; i < n; i++) want[by + i + 64] = s[i];
+                for (int i = -112; i < n + 112; i++) s[i] = (uint8_t)any();
+                for (int i = -112; i < n + 112; i++) want[i + 112] = s[i];
+                for (int i = 0; i < n; i++) want[by + i + 112] = s[i];
                 check(p_memmove(s + by, s, n) == s + by, "memmove's result", n, o, by);
-                same = 1; for (int i = -64; i < n + 64; i++) same &= want[i + 64] == s[i];
+                same = 1; for (int i = -112; i < n + 112; i++) same &= want[i + 112] == s[i];
                 check(same, "memmove", n, o, by);
             }
             int c = any();
@@ -137,6 +186,11 @@ int main(void) {
     TIME("strlen", 1000000, p_strlen(text)); TIME("strcmp", 1000000, p_strcmp(text, other)); TIME("memcmp", 1000000, p_memcmp(text, other, 41)); TIME("memcpy of 41", 1000000, p_memcpy(place, text, 41));
     TIME("of 4096", 200000, p_memcpy(place, big, 4096)); TIME("memset of 4096", 200000, p_memset(place, 1, 4096)); TIME("_finite", 1000000, p__finite(1.5)); TIME("sin", 1000000, p_sin(0.5)); TIME("atan2", 1000000, p_atan2(1, i)); TIME("a high slot", 1000000, (size_t)TlsGetValue(slots[150])); TIME("SwitchToThread", 200000, SwitchToThread());
     (void)sink;
+    // One that doesn't need another's place doesn't wait for it: threads that copy at once each do it about as fast as one alone.
+    copies = p_memcpy;
+    static const size_t some[] = { 256, 1024, 4096, 65536 };
+    printf("\n");
+    for (int i = 0; i < 4; i++) { double one = at_once(1, some[i]), eight = at_once(8, some[i]); printf("%u bytes: %.0f ns alone, %.0f by eight  ", (unsigned)some[i], one, eight); if (some[i] == 1024) check(eight < 40 * one + 400, "eight that copy at once", (int)one, (int)eight, 0); }
     printf("\ntext: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

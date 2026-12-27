@@ -31,6 +31,9 @@ const G_CONVERT: u64 = 9;
 const G_FONT_FREE: u64 = 10;
 const G_FONT_NAME: u64 = 11;
 const G_TEXT_PATH: u64 = 21;
+const G_GLYPHS: u64 = 30;
+/// Said of a text's units, or added to one: they are the font's glyphs, not characters.
+pub const GLYPH: u64 = 0x10000;
 const G_BLIT_MAPPED: u64 = 22;
 
 // Kinds of objects, as GetObjectType names them.
@@ -909,7 +912,8 @@ pub fn dc_font<S: Sys>(s: &S, d: u64) -> (u64, f64, f64, Map) {
 }
 /// The host's font as a DC draws with it, and a text's width in it, in the device's pixels.
 pub fn drawn_font<S: Sys>(s: &S, d: u64) -> u64 { dc_font(s, d).0 }
-pub fn drawn_width<S: Sys>(s: &S, d: u64, t: Wide) -> i64 { let f = drawn_font(s, d); s.gdi(G_TEXT_EXTENT, f, t.at, t.count, 0, 0, 0) as i64 }
+/// A character's or a glyph's step in the font that a DC draws with, in the device's pixels.
+pub fn drawn_width<S: Sys>(s: &S, d: u64, c: u64) -> i64 { let b = scratch(s, 2); poke16(b, c); let t = Wide { at: b, count: 1 }; let f = drawn_font(s, d) | c >> 16; s.gdi(G_TEXT_EXTENT, f, t.at, t.count, 0, 0, 0) as i64 }
 /// How many of the device's pixels one of a DC's logical units is, along its text.
 pub fn across<S: Sys>(s: &S, d: u64) -> f64 { dc_font(s, d).1 }
 /// A device's length in a DC's logical units.
@@ -2354,14 +2358,16 @@ pub fn text_width<S: Sys>(s: &S, font: u64, t: Wide, ends: u64) -> i64 {
 }
 /// Where each character ends in a DC's font, in the device's pixels, with what SetTextCharacterExtra and SetTextJustification
 /// add; and the whole width. `ends` has room for all.
+/// The lowest bit of `font` says that the text is glyphs.
 fn measure<S: Sys>(s: &S, d: u64, font: u64, across: f64, t: Wide, ends: u64) -> i64 {
     let w = s.gdi(G_TEXT_EXTENT, font, t.at, t.count, ends, 0, 0) as i64;
     let extra = near((peek(d + D_CHAR_EXTRA) as i64) as f64 * across);
     let (more, breaks) = (near((peek(d + D_BREAK_EXTRA) as i64) as f64 * across), peek(d + D_BREAKS) as i64);
     if (extra == 0 && breaks == 0) || t.count == 0 { return w; }
     let (mut i, mut spaces) = (0u64, 0i64);
+    let blank = if font & 1 != 0 { glyph_of(s, font & !1, 32) } else { 32 };
     while i < t.count {
-        if t.get(i) == 32 { spaces += 1; }
+        if t.get(i) == blank { spaces += 1; }
         let added = extra * (i as i64 + 1) + if breaks != 0 { more * spaces / breaks } else { 0 };
         poke(ends + 8 * i, (peek(ends + 8 * i) as i64 + added) as u64);
         i += 1;
@@ -2369,9 +2375,11 @@ fn measure<S: Sys>(s: &S, d: u64, font: u64, across: f64, t: Wide, ends: u64) ->
     peek(ends + 8 * (t.count - 1)) as i64
 }
 /// A text's width in a DC in logical units, with each character's end into `ends` (i64s) if it isn't 0.
-pub fn text_extent_of<S: Sys>(s: &S, d: u64, t: Wide, ends: u64) -> i64 {
+pub fn text_extent_of<S: Sys>(s: &S, d: u64, t: Wide, ends: u64) -> i64 { extent_of(s, d, t, ends, 0) }
+fn extent_of<S: Sys>(s: &S, d: u64, t: Wide, ends: u64, glyphs: u64) -> i64 {
     let mark = s.t(crate::own::SCRATCH);
     let (font, across, _, _) = dc_font(s, d);
+    let font = font | glyphs;
     let at = if ends != 0 { ends } else { scratch(s, 8 * t.count + 8) };
     let w = measure(s, d, font, across, t, at);
     if ends != 0 && across != 1.0 { let mut i = 0u64; while i < t.count { poke(ends + 8 * i, shorter(peek(ends + 8 * i) as i64, across) as u64); i += 1; } }
@@ -2385,21 +2393,21 @@ fn line_height<S: Sys>(s: &S, d: u64) -> i64 {
     s.gdi(G_FONT_METRICS, font, m, 0, 0, 0, 0);
     shorter(peek(m) as i64, up)
 }
-/// A character's width in a DC in logical units.
+/// A character's width, or that of a glyph with GLYPH, in a DC in logical units.
 pub fn char_width<S: Sys>(s: &S, d: u64, c: u64) -> i64 {
     let mark = s.t(crate::own::SCRATCH);
     let b = scratch(s, 2);
     poke16(b, c);
     let (font, across, _, _) = dc_font(s, d);
-    let w = s.gdi(G_TEXT_EXTENT, font, b, 1, 0, 0, 0) as i64;
+    let w = s.gdi(G_TEXT_EXTENT, font | c >> 16, b, 1, 0, 0, 0) as i64;
     s.set_t(crate::own::SCRATCH, mark);
     shorter(w, across)
 }
 fn give_size<S: Sys>(s: &S, to: u64, w: i64, h: i64) -> Result<(), Fault> { s.w32(to, w as u64)?; s.w32(to + 4, h as u64) }
-fn extent_point<S: Sys>(s: &S, h: u64, t: Wide, to: u64) -> Answer {
+fn extent_point<S: Sys>(s: &S, h: u64, t: Wide, to: u64, glyphs: u64) -> Answer {
     let d = dc_of(s, h);
     if d == 0 { return Ok(0); }
-    let w = text_extent_of(s, d, t, 0);
+    let w = extent_of(s, d, t, 0, glyphs);
     give_size(s, to, w, line_height(s, d))?;
     Ok(1)
 }
@@ -2408,16 +2416,17 @@ fn wide_of<S: Sys>(s: &S, at: u64, count: u64, narrow: bool) -> Result<Wide, Fau
     if narrow { let p = s.span(at, count, READ)?; let (w, _) = crate::text::widen(s, crate::text::ANSI, p, count); Ok(w) }
     else { let p = s.span(at, 2 * count, READ)?; Ok(Wide { at: p, count }) }
 }
-pub fn GetTextExtentPoint32W<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { let t = wide_of(s, at, count, false)?; extent_point(s, h, t, to) }
-pub fn GetTextExtentPoint32A<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { let t = wide_of(s, at, count, true)?; extent_point(s, h, t, to) }
+pub fn GetTextExtentPoint32W<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { let t = wide_of(s, at, count, false)?; extent_point(s, h, t, to, 0) }
+pub fn GetTextExtentPoint32A<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { let t = wide_of(s, at, count, true)?; extent_point(s, h, t, to, 0) }
+pub fn GetTextExtentPointI<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { let t = wide_of(s, at, count, false)?; extent_point(s, h, t, to, 1) }
 pub fn GetTextExtentPointW<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { GetTextExtentPoint32W(s, h, at, count, to) }
 pub fn GetTextExtentPointA<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64) -> Answer { GetTextExtentPoint32A(s, h, at, count, to) }
 /// GetTextExtentExPoint: how many characters fit in `most`, and where each ends.
-fn extent_ex<S: Sys>(s: &S, h: u64, t: Wide, most: u64, fit: u64, dx: u64, to: u64) -> Answer {
+fn extent_ex<S: Sys>(s: &S, h: u64, t: Wide, most: u64, fit: u64, dx: u64, to: u64, glyphs: u64) -> Answer {
     let d = dc_of(s, h);
     if d == 0 { return Ok(0); }
     let ends = scratch(s, 8 * t.count + 8);
-    let w = text_extent_of(s, d, t, ends);
+    let w = extent_of(s, d, t, ends, glyphs);
     let most = signed32(most) as i64;
     if fit != 0 {
         let mut n = 0u64;
@@ -2428,8 +2437,9 @@ fn extent_ex<S: Sys>(s: &S, h: u64, t: Wide, most: u64, fit: u64, dx: u64, to: u
     give_size(s, to, w, line_height(s, d))?;
     Ok(1)
 }
-pub fn GetTextExtentExPointW<S: Sys>(s: &S, h: u64, at: u64, count: u64, most: u64, fit: u64, dx: u64, to: u64) -> Answer { let t = wide_of(s, at, count, false)?; extent_ex(s, h, t, most, fit, dx, to) }
-pub fn GetTextExtentExPointA<S: Sys>(s: &S, h: u64, at: u64, count: u64, most: u64, fit: u64, dx: u64, to: u64) -> Answer { let t = wide_of(s, at, count, true)?; extent_ex(s, h, t, most, fit, dx, to) }
+pub fn GetTextExtentExPointW<S: Sys>(s: &S, h: u64, at: u64, count: u64, most: u64, fit: u64, dx: u64, to: u64) -> Answer { let t = wide_of(s, at, count, false)?; extent_ex(s, h, t, most, fit, dx, to, 0) }
+pub fn GetTextExtentExPointA<S: Sys>(s: &S, h: u64, at: u64, count: u64, most: u64, fit: u64, dx: u64, to: u64) -> Answer { let t = wide_of(s, at, count, true)?; extent_ex(s, h, t, most, fit, dx, to, 0) }
+pub fn GetTextExtentExPointI<S: Sys>(s: &S, h: u64, at: u64, count: u64, most: u64, fit: u64, dx: u64, to: u64) -> Answer { let t = wide_of(s, at, count, false)?; extent_ex(s, h, t, most, fit, dx, to, 1) }
 pub fn GetCharWidth32W<S: Sys>(s: &S, h: u64, first: u64, last: u64, to: u64) -> Answer {
     let d = dc_of(s, h);
     if d == 0 { return Ok(0); }
@@ -2497,17 +2507,33 @@ pub fn GetTextFaceA<S: Sys>(s: &S, h: u64, room: u64, to: u64) -> Answer {
 }
 pub fn GetTextCharset<S: Sys>(s: &S, h: u64) -> Answer { let d = dc_of(s, h); if d == 0 { return Ok(1); } Ok(charset_of(s, d)) }
 pub fn GetTextCharsetInfo<S: Sys>(s: &S, h: u64, to: u64, _flags: u64) -> Answer { if to != 0 { s.clear(to, 24)?; } GetTextCharset(s, h) }
-/// GetGlyphIndices: the characters themselves stand for glyphs.
-pub fn GetGlyphIndicesW<S: Sys>(s: &S, _h: u64, at: u64, count: u64, to: u64, _flags: u64) -> Answer {
-    let count = count & 0xFFFFFFFF;
+/// A font's glyph of each unit of a text, 0 where it has none. They are those of the font's own table `cmap`, which GetFontData gives.
+/// With `lent` a character that only another of the Mac's fonts has gets a number from the top down, by which it is drawn from there.
+fn glyphs_of<S: Sys>(s: &S, font: u64, t: Wide, lent: bool) -> Wide {
+    let g = scratch(s, 2 * t.count + 2);
+    fill(g, 0, 2 * t.count + 2);
+    if t.count != 0 { s.gdi(G_GLYPHS, font, t.at, t.count, g, if lent { 1 } else { 0 }, 0); }
+    Wide { at: g, count: t.count }
+}
+fn glyph_of<S: Sys>(s: &S, font: u64, c: u64) -> u64 { let b = scratch(s, 2); poke16(b, c); glyphs_of(s, font, Wide { at: b, count: 1 }, false).get(0) }
+/// GetGlyphIndices: with GGI_MARK_NONEXISTING_GLYPHS, 1, a character that the font lacks is 0xFFFF, and otherwise its glyph for such, 0.
+pub fn GetGlyphIndicesW<S: Sys>(s: &S, h: u64, at: u64, count: u64, to: u64, flags: u64) -> Answer {
+    let d = dc_of(s, h);
+    if d == 0 { return Ok(0xFFFFFFFF); }
+    let t = wide_of(s, at, count, false)?;
+    if to == 0 { return Ok(t.count); }
+    let mark = s.t(crate::own::SCRATCH);
+    let (font, _, _, _) = dc_font(s, d);
+    let g = glyphs_of(s, font, t, flags & 1 == 0);
     let mut i = 0u64;
-    while i < count { s.w16(to + 2 * i, s.r16(at + 2 * i)?)?; i += 1; }
-    Ok(count)
+    while i < t.count { let v = g.get(i); s.w16(to + 2 * i, if v == 0 && flags & 1 != 0 { 0xFFFF } else { v })?; i += 1; }
+    s.set_t(crate::own::SCRATCH, mark);
+    Ok(t.count)
 }
 /// GetFontLanguageInfo. Partial: 0 for each font, a plain one without ligatures or characters that are put in another order.
 pub fn GetFontLanguageInfo<S: Sys>(_s: &S, _h: u64) -> Answer { Ok(0) }
 /// TextOut and ExtTextOut: by the text's alignment, its background, ETO_OPAQUE 2 and ETO_CLIPPED 4, and lpDx's
-/// advances. Of ETO_PDY's (0x2000) pairs only the steps along the line are used.
+/// advances. Of ETO_PDY's (0x2000) pairs only the steps along the line are used. With ETO_GLYPH_INDEX, 0x10, `t` is glyphs.
 fn text_out<S: Sys>(s: &S, h: u64, x: i64, y: i64, flags: u64, rect: u64, t: Wide, dx: u64) -> Answer {
     let d = dc_of(s, h);
     if d == 0 { return Ok(0); }
@@ -2516,6 +2542,7 @@ fn text_out<S: Sys>(s: &S, h: u64, x: i64, y: i64, flags: u64, rect: u64, t: Wid
     let align = peek(d + D_ALIGN);
     let (x, y) = if align & 1 != 0 { (peek(d + D_POS_X) as i64, peek(d + D_POS_Y) as i64) } else { (x, y) };
     let (font, across, _, way) = dc_font(s, d);
+    let font = font | if flags & 0x10 != 0 { 1 } else { 0 };
     let ends = scratch(s, 8 * t.count + 8);
     let mut width = measure(s, d, font, across, t, ends);
     let given = dx != 0 && t.count != 0;
@@ -2535,7 +2562,7 @@ fn text_out<S: Sys>(s: &S, h: u64, x: i64, y: i64, flags: u64, rect: u64, t: Wid
     } else { 0 };
     let m = scratch(s, 96);
     fill(m, 0, 96);
-    s.gdi(G_FONT_METRICS, font, m, 0, 0, 0, 0);
+    s.gdi(G_FONT_METRICS, font & !1, m, 0, 0, 0, 0);
     let (height, ascent) = (peek(m) as i64, peek(m + 8) as i64);
     // TA_RIGHT 2, TA_CENTER 6; TA_BOTTOM 8, TA_BASELINE 24. In a mirrored DC a line begins on the right.
     let side = if peek(d + D_MIRROR) == 0 || align & 6 == 6 { align & 6 } else { 2 - (align & 2) };
@@ -2616,14 +2643,12 @@ fn text_out<S: Sys>(s: &S, h: u64, x: i64, y: i64, flags: u64, rect: u64, t: Wid
 pub fn TextOutW<S: Sys>(s: &S, h: u64, x: u64, y: u64, at: u64, count: u64) -> Answer { let t = wide_of(s, at, count, false)?; text_out(s, h, signed32(x) as i64, signed32(y) as i64, 0, 0, t, 0) }
 pub fn TextOutA<S: Sys>(s: &S, h: u64, x: u64, y: u64, at: u64, count: u64) -> Answer { let t = wide_of(s, at, count, true)?; text_out(s, h, signed32(x) as i64, signed32(y) as i64, 0, 0, t, 0) }
 pub fn ExtTextOutW<S: Sys>(s: &S, h: u64, x: u64, y: u64, flags: u64, rect: u64, at: u64, count: u64, dx: u64) -> Answer {
-    let t = if at == 0 { Wide { at: 0, count: 0 } } else if flags & 0x10 != 0 {
-        // ETO_GLYPH_INDEX: the glyphs that GetGlyphIndices gave, which are the characters.
-        wide_of(s, at, count, false)?
-    } else { wide_of(s, at, count, false)? };
+    let t = if at == 0 { Wide { at: 0, count: 0 } } else { wide_of(s, at, count, false)? };
     text_out(s, h, signed32(x) as i64, signed32(y) as i64, flags & 0xFFFFFFFF, rect, t, dx)
 }
 pub fn ExtTextOutA<S: Sys>(s: &S, h: u64, x: u64, y: u64, flags: u64, rect: u64, at: u64, count: u64, dx: u64) -> Answer {
-    let t = if at == 0 { Wide { at: 0, count: 0 } } else { wide_of(s, at, count, true)? };
+    // Glyphs are 16 bits here too.
+    let t = if at == 0 { Wide { at: 0, count: 0 } } else { wide_of(s, at, count, flags & 0x10 == 0)? };
     text_out(s, h, signed32(x) as i64, signed32(y) as i64, flags & 0xFFFFFFFF, rect, t, dx)
 }
 /// Text for the runtime's own controls, at a device-independent place of logical coordinates.
@@ -3222,7 +3247,7 @@ fn width_floats<S: Sys>(s: &S, h: u64, first: u64, last: u64, to: u64, narrow: b
 }
 pub fn GetCharWidthFloatW<S: Sys>(s: &S, h: u64, first: u64, last: u64, to: u64) -> Answer { width_floats(s, h, first, last, to, false) }
 pub fn GetCharWidthFloatA<S: Sys>(s: &S, h: u64, first: u64, last: u64, to: u64) -> Answer { width_floats(s, h, first, last, to, true) }
-/// GetCharacterPlacement: left to right, a glyph for each character, which is the character. GCP_RESULTS:
+/// GetCharacterPlacement: left to right, a glyph for each character. GCP_RESULTS:
 /// lStructSize 0, lpOutString 8, lpOrder 16, lpDx 24, lpCaretPos 32, lpClass 40, lpGlyphs 48, nGlyphs 56,
 /// nMaxFit 60. GCP_MAXEXTENT 0x100000 stops at the width `most`. The answer: the height above, the width below.
 fn placement<S: Sys>(s: &S, h: u64, t: Wide, most: u64, results: u64, flags: u64, narrow: bool) -> Answer {
@@ -3246,6 +3271,8 @@ fn placement<S: Sys>(s: &S, h: u64, t: Wide, most: u64, results: u64, flags: u64
         let caret = s.r64(results + 32)?;
         let class = s.r64(results + 40)?;
         let glyphs = s.r64(results + 48)?;
+        let (font, _, _, _) = dc_font(s, d);
+        let own = glyphs_of(s, font, t, true);
         let mut i = 0u64;
         let mut last = 0i64;
         while i < n {
@@ -3257,7 +3284,7 @@ fn placement<S: Sys>(s: &S, h: u64, t: Wide, most: u64, results: u64, flags: u64
             if caret != 0 { s.w32(caret + 4 * i, last as u64)?; }
             // GCPCLASS_LATIN 1.
             if class != 0 { s.w8(class + i, 1)?; }
-            if glyphs != 0 { s.w16(glyphs + 2 * i, c)?; }
+            if glyphs != 0 { s.w16(glyphs + 2 * i, own.get(i))?; }
             last = e;
             i += 1;
         }

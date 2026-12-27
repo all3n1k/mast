@@ -24,7 +24,7 @@ ScriptBreak i32(ptr,i32,ptr,ptr) partial
 ScriptGetProperties i32(ptr,ptr) implemented
 ScriptRecordDigitSubstitution i32(u32,ptr) implemented
 ScriptApplyDigitSubstitution i32(ptr,ptr,ptr) partial
-ScriptGetCMap i32(handle,ptr,ptr,i32,u32,ptr) partial
+ScriptGetCMap i32(handle,ptr,ptr,i32,u32,ptr) implemented
 ScriptGetGlyphABCWidth i32(handle,ptr,u16,ptr) implemented
 ScriptCacheGetHeight i32(handle,ptr,ptr) implemented
 ScriptGetFontProperties i32(handle,ptr,ptr) implemented

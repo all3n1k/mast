@@ -14,6 +14,7 @@
 // Built without ARC: retains and releases are written out.
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #include "host/dock.h"
 #include "host/input.h"
 #include "host/panel.h"
@@ -169,21 +170,42 @@ static void layout_changed(void) { to_runtime(EV_LAYOUT, 0, 0, 0, 0, 0); }
 // Raw input: a: what it is, an mbi_input_kind, b: its code and 1 << 32 when it is down, c and d: how far.
 void mast_ui_raw(uint64_t kind, uint64_t code, uint64_t down, int64_t x, int64_t y) { to_runtime(EV_RAW, 0, kind, code | down << 32, (uint64_t)x, (uint64_t)y); }
 
-// The Mac's key codes, those of a US keyboard's places, to Windows' virtual keys and scan codes.
-static const uint16_t key_vk[128] = {
-    'A','S','D','F','H','G','Z','X','C','V',0xE2,'B','Q','W','E','R','Y','T','1','2','3','4','6','5',0xBB,'9','7',
-    0xBD,'8','0',0xDD,'O','U',0xDB,'I','P',0x0D,'L','J',0xDE,'K',0xBA,0xDC,0xBC,0xBF,'N','M',0xBE,0x09,0x20,0xC0,
-    0x08,0,0x1B,0x5C,0x5B,0x10,0x14,0x12,0x11,0xA1,0xA5,0xA3,0,0x6E,0,0x6A,0,0x6B,0,0x90,0,0,0,0x6F,0x0D,0,0x6D,0,
-    0,0xBB,0x60,0x61,0x62,0x63,0x64,0x65,0x66,0x67,0,0x68,0x69,0,0,0,0x74,0x75,0x76,0x72,0x77,0x78,0,0x7A,0,0x7C,0,
-    0x7D,0,0x79,0,0x7B,0,0x7E,0x2D,0x24,0x21,0x2E,0x73,0x23,0x71,0x22,0x70,0x25,0x27,0x28,0x26,0
-};
-static const uint16_t key_scan[128] = {
-    0x1E,0x1F,0x20,0x21,0x23,0x22,0x2C,0x2D,0x2E,0x2F,0x56,0x30,0x10,0x11,0x12,0x13,0x15,0x14,0x02,0x03,0x04,0x05,
-    0x07,0x06,0x0D,0x0A,0x08,0x0C,0x09,0x0B,0x1B,0x18,0x16,0x1A,0x17,0x19,0x1C,0x26,0x24,0x28,0x25,0x27,0x2B,0x33,
-    0x35,0x31,0x32,0x34,0x0F,0x39,0x29,0x0E,0,0x01,0x15C,0x15B,0x2A,0x3A,0x38,0x1D,0x36,0x138,0x11D,0,0x53,0,0x37,0,
-    0x4E,0,0x45,0,0,0,0x135,0x11C,0,0x4A,0,0,0x0D,0x52,0x4F,0x50,0x51,0x4B,0x4C,0x4D,0x47,0,0x48,0x49,0,0,0,0x3F,
-    0x40,0x41,0x3D,0x42,0x43,0,0x57,0,0x64,0,0x65,0,0x44,0,0x58,0,0x66,0x152,0x147,0x149,0x153,0x3E,0x14F,0x3C,
-    0x151,0x3B,0x14B,0x14D,0x150,0x148,0
+// The Mac's key codes, those of a US keyboard's places, by Apple's names for them, to Windows' virtual keys and scan codes, with 0x100 for
+// those that have E0 before them.
+static const struct { uint16_t vk, scan; } key_of[128] = {
+    [kVK_ANSI_A] = { 'A', 0x1E }, [kVK_ANSI_B] = { 'B', 0x30 }, [kVK_ANSI_C] = { 'C', 0x2E }, [kVK_ANSI_D] = { 'D', 0x20 },
+    [kVK_ANSI_E] = { 'E', 0x12 }, [kVK_ANSI_F] = { 'F', 0x21 }, [kVK_ANSI_G] = { 'G', 0x22 }, [kVK_ANSI_H] = { 'H', 0x23 },
+    [kVK_ANSI_I] = { 'I', 0x17 }, [kVK_ANSI_J] = { 'J', 0x24 }, [kVK_ANSI_K] = { 'K', 0x25 }, [kVK_ANSI_L] = { 'L', 0x26 },
+    [kVK_ANSI_M] = { 'M', 0x32 }, [kVK_ANSI_N] = { 'N', 0x31 }, [kVK_ANSI_O] = { 'O', 0x18 }, [kVK_ANSI_P] = { 'P', 0x19 },
+    [kVK_ANSI_Q] = { 'Q', 0x10 }, [kVK_ANSI_R] = { 'R', 0x13 }, [kVK_ANSI_S] = { 'S', 0x1F }, [kVK_ANSI_T] = { 'T', 0x14 },
+    [kVK_ANSI_U] = { 'U', 0x16 }, [kVK_ANSI_V] = { 'V', 0x2F }, [kVK_ANSI_W] = { 'W', 0x11 }, [kVK_ANSI_X] = { 'X', 0x2D },
+    [kVK_ANSI_Y] = { 'Y', 0x15 }, [kVK_ANSI_Z] = { 'Z', 0x2C },
+    [kVK_ANSI_1] = { '1', 0x02 }, [kVK_ANSI_2] = { '2', 0x03 }, [kVK_ANSI_3] = { '3', 0x04 }, [kVK_ANSI_4] = { '4', 0x05 },
+    [kVK_ANSI_5] = { '5', 0x06 }, [kVK_ANSI_6] = { '6', 0x07 }, [kVK_ANSI_7] = { '7', 0x08 }, [kVK_ANSI_8] = { '8', 0x09 },
+    [kVK_ANSI_9] = { '9', 0x0A }, [kVK_ANSI_0] = { '0', 0x0B },
+    [kVK_ANSI_Minus] = { 0xBD, 0x0C }, [kVK_ANSI_Equal] = { 0xBB, 0x0D }, [kVK_ANSI_LeftBracket] = { 0xDB, 0x1A },
+    [kVK_ANSI_RightBracket] = { 0xDD, 0x1B }, [kVK_ANSI_Backslash] = { 0xDC, 0x2B }, [kVK_ANSI_Semicolon] = { 0xBA, 0x27 },
+    [kVK_ANSI_Quote] = { 0xDE, 0x28 }, [kVK_ANSI_Grave] = { 0xC0, 0x29 }, [kVK_ANSI_Comma] = { 0xBC, 0x33 }, [kVK_ANSI_Period] = { 0xBE, 0x34 },
+    [kVK_ANSI_Slash] = { 0xBF, 0x35 }, [kVK_ISO_Section] = { 0xE2, 0x56 },
+    [kVK_Return] = { 0x0D, 0x1C }, [kVK_Tab] = { 0x09, 0x0F }, [kVK_Space] = { 0x20, 0x39 }, [kVK_Delete] = { 0x08, 0x0E },
+    [kVK_Escape] = { 0x1B, 0x01 },
+    [kVK_Command] = { 0x5B, 0x15B }, [kVK_RightCommand] = { 0x5C, 0x15C }, [kVK_Shift] = { 0x10, 0x2A }, [kVK_RightShift] = { 0xA1, 0x36 },
+    [kVK_CapsLock] = { 0x14, 0x3A }, [kVK_Option] = { 0x12, 0x38 }, [kVK_RightOption] = { 0xA5, 0x138 }, [kVK_Control] = { 0x11, 0x1D },
+    [kVK_RightControl] = { 0xA3, 0x11D },
+    [kVK_ANSI_Keypad0] = { 0x60, 0x52 }, [kVK_ANSI_Keypad1] = { 0x61, 0x4F }, [kVK_ANSI_Keypad2] = { 0x62, 0x50 },
+    [kVK_ANSI_Keypad3] = { 0x63, 0x51 }, [kVK_ANSI_Keypad4] = { 0x64, 0x4B }, [kVK_ANSI_Keypad5] = { 0x65, 0x4C },
+    [kVK_ANSI_Keypad6] = { 0x66, 0x4D }, [kVK_ANSI_Keypad7] = { 0x67, 0x47 }, [kVK_ANSI_Keypad8] = { 0x68, 0x48 },
+    [kVK_ANSI_Keypad9] = { 0x69, 0x49 },
+    [kVK_ANSI_KeypadDecimal] = { 0x6E, 0x53 }, [kVK_ANSI_KeypadMultiply] = { 0x6A, 0x37 }, [kVK_ANSI_KeypadPlus] = { 0x6B, 0x4E },
+    [kVK_ANSI_KeypadClear] = { 0x90, 0x45 }, [kVK_ANSI_KeypadDivide] = { 0x6F, 0x135 }, [kVK_ANSI_KeypadEnter] = { 0x0D, 0x11C },
+    [kVK_ANSI_KeypadMinus] = { 0x6D, 0x4A }, [kVK_ANSI_KeypadEquals] = { 0xBB, 0x0D },
+    [kVK_F1] = { 0x70, 0x3B }, [kVK_F2] = { 0x71, 0x3C }, [kVK_F3] = { 0x72, 0x3D }, [kVK_F4] = { 0x73, 0x3E }, [kVK_F5] = { 0x74, 0x3F },
+    [kVK_F6] = { 0x75, 0x40 }, [kVK_F7] = { 0x76, 0x41 }, [kVK_F8] = { 0x77, 0x42 }, [kVK_F9] = { 0x78, 0x43 }, [kVK_F10] = { 0x79, 0x44 },
+    [kVK_F11] = { 0x7A, 0x57 }, [kVK_F12] = { 0x7B, 0x58 }, [kVK_F13] = { 0x7C, 0x64 }, [kVK_F14] = { 0x7D, 0x65 }, [kVK_F15] = { 0x7E, 0x66 },
+    [kVK_F16] = { 0x7F, 0x67 }, [kVK_F17] = { 0x80, 0x68 }, [kVK_F18] = { 0x81, 0x69 }, [kVK_F19] = { 0x82, 0x6A }, [kVK_F20] = { 0x83, 0x6B },
+    [kVK_Help] = { 0x2D, 0x152 }, [kVK_ForwardDelete] = { 0x2E, 0x153 }, [kVK_Home] = { 0x24, 0x147 }, [kVK_End] = { 0x23, 0x14F },
+    [kVK_PageUp] = { 0x21, 0x149 }, [kVK_PageDown] = { 0x22, 0x151 }, [kVK_LeftArrow] = { 0x25, 0x14B }, [kVK_RightArrow] = { 0x27, 0x14D },
+    [kVK_UpArrow] = { 0x26, 0x148 }, [kVK_DownArrow] = { 0x28, 0x150 },
 };
 
 // Modifier bits that events carry: shift 1, control 2, alt 4, command 8, caps lock 16; then the mouse's buttons
@@ -266,7 +288,7 @@ static int plays(NSEvent *e) {
 }
 static void key_arguments(NSEvent *e, BOOL down, uint64_t *out_a, uint64_t *out_b, uint64_t *out_c, uint64_t *out_d) {
     unsigned code = [e keyCode];
-    uint64_t vk = code < 128 ? key_vk[code] : 0, scan = code < 128 ? key_scan[code] : 0;
+    uint64_t vk = code < 128 ? key_of[code].vk : 0, scan = code < 128 ? key_of[code].scan : 0;
     uint64_t m = modifiers([e modifierFlags]);
     uint64_t ch = 0;
     if (down && [e type] == NSEventTypeKeyDown) {
@@ -277,6 +299,14 @@ static void key_arguments(NSEvent *e, BOOL down, uint64_t *out_a, uint64_t *out_
     }
     // Another layout than the US one: its virtual keys, and what it types, with its dead keys and AltGr.
     if (mast_layout_key(code, &scan, &vk) && down && [e type] == NSEventTypeKeyDown) ch = mast_layout_typed(scan, m);
+    // What the Mac's keyboard types by these keys isn't what Windows' does: 127 for the first, 3 for the number pad's Enter, 25 for Tab with
+    // Shift. With Control the first two have characters of their own, and Delete has none.
+    if (ch || vk == 0x2E) switch (vk) {
+    case 0x08: ch = m & 2 ? 0x7F : 8; break;
+    case 0x0D: ch = m & 2 ? 10 : 13; break;
+    case 0x09: ch = 9; break;
+    case 0x2E: ch = 0; break;
+    }
     // a: virtual key and scan code, b: 1 for down, 0 for up, 2 for a repeat; c: the character; d: modifiers.
     *out_a = vk | (scan << 16); *out_b = down ? ([e isARepeat] ? 2 : 1) : 0; *out_c = ch; *out_d = m;
 }
@@ -1275,18 +1305,15 @@ static int char_key(unsigned c, uint64_t *vk, uint64_t *scan, int *shift) {
     return 0;
 }
 // A key as the Mac's keyboard sends it, with cmd+ and opt+, through AppKit's own events, so that shortcuts become what they do.
-static int script_mac_key(uint64_t scan, NSEventModifierFlags f) {
-    unsigned short code = 0;
-    while (code < 128 && key_scan[code] != scan) code++;
-    if (code == 128 || script_slot < 0) return 0;
+static int script_mac_code(unsigned short code, unichar character, NSEventModifierFlags f) {
+    if (script_slot < 0) return 0;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     on_main(^{
         static const struct { NSEventModifierFlags flag, own; unsigned short code; } mods[] = { { NSEventModifierFlagShift, 2, 56 }, { NSEventModifierFlagControl, 1, 59 }, { NSEventModifierFlagOption, 0x20, 58 }, { NSEventModifierFlagCommand, 8, 55 } };
         NSView *v = slots[script_slot].view;
         __block NSEventModifierFlags now = 0;
         NSEvent *(^event)(NSEventType, unsigned short) = ^(NSEventType type, unsigned short key) {
-            // An arrow has a character of AppKit's own.
-            NSString *typed = type == NSEventTypeFlagsChanged ? @"" : scan >= 0x100 ? @"\uF700" : @"x";
+            NSString *typed = type == NSEventTypeFlagsChanged ? @"" : [NSString stringWithCharacters:&character length:1];
             return [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:now timestamp:0 windowNumber:[[v window] windowNumber] context:nil characters:typed charactersIgnoringModifiers:typed isARepeat:NO keyCode:key];
         };
         script_own = YES;
@@ -1304,7 +1331,33 @@ static int script_mac_key(uint64_t scan, NSEventModifierFlags f) {
     usleep(30000);
     return 1;
 }
+static int script_mac_key(uint64_t scan, NSEventModifierFlags f) {
+    unsigned short code = 0;
+    while (code < 128 && key_of[code].scan != scan) code++;
+    // An arrow has a character of AppKit's own.
+    return code < 128 && script_mac_code(code, scan >= 0x100 ? 0xF700 : 'x', f);
+}
+// `mac+NAME`: a key by Apple's own code and with the character that the Mac's keyboard gives, so not by the table above, which this tests.
+static int script_apple_key(const char *name) {
+    static const struct { const char *name; uint8_t code; unichar character; } keys[] = {
+        { "backspace", kVK_Delete, 0x7F }, { "delete", kVK_ForwardDelete, NSDeleteFunctionKey }, { "enter", kVK_Return, 13 }, { "tab", kVK_Tab, 9 }, { "escape", kVK_Escape, 27 },
+        { "left", kVK_LeftArrow, NSLeftArrowFunctionKey }, { "right", kVK_RightArrow, NSRightArrowFunctionKey }, { "up", kVK_UpArrow, NSUpArrowFunctionKey }, { "down", kVK_DownArrow, NSDownArrowFunctionKey },
+        { "home", kVK_Home, NSHomeFunctionKey }, { "end", kVK_End, NSEndFunctionKey }, { "pageup", kVK_PageUp, NSPageUpFunctionKey }, { "pagedown", kVK_PageDown, NSPageDownFunctionKey }, { "help", kVK_Help, NSHelpFunctionKey },
+        { "f1", kVK_F1, NSF1FunctionKey }, { "f2", kVK_F2, NSF2FunctionKey }, { "f3", kVK_F3, NSF3FunctionKey }, { "f4", kVK_F4, NSF4FunctionKey }, { "f5", kVK_F5, NSF5FunctionKey }, { "f6", kVK_F6, NSF6FunctionKey },
+        { "f7", kVK_F7, NSF7FunctionKey }, { "f8", kVK_F8, NSF8FunctionKey }, { "f9", kVK_F9, NSF9FunctionKey }, { "f10", kVK_F10, NSF10FunctionKey }, { "f11", kVK_F11, NSF11FunctionKey }, { "f12", kVK_F12, NSF12FunctionKey },
+        { "kp0", kVK_ANSI_Keypad0, '0' }, { "kp1", kVK_ANSI_Keypad1, '1' }, { "kp2", kVK_ANSI_Keypad2, '2' }, { "kp3", kVK_ANSI_Keypad3, '3' }, { "kp4", kVK_ANSI_Keypad4, '4' }, { "kp5", kVK_ANSI_Keypad5, '5' },
+        { "kp6", kVK_ANSI_Keypad6, '6' }, { "kp7", kVK_ANSI_Keypad7, '7' }, { "kp8", kVK_ANSI_Keypad8, '8' }, { "kp9", kVK_ANSI_Keypad9, '9' }, { "kp.", kVK_ANSI_KeypadDecimal, '.' }, { "kp*", kVK_ANSI_KeypadMultiply, '*' },
+        { "kp+", kVK_ANSI_KeypadPlus, '+' }, { "kp-", kVK_ANSI_KeypadMinus, '-' }, { "kp/", kVK_ANSI_KeypadDivide, '/' }, { "kpenter", kVK_ANSI_KeypadEnter, 3 }, { "clear", kVK_ANSI_KeypadClear, NSClearLineFunctionKey },
+        { "a", kVK_ANSI_A, 'a' }, { "z", kVK_ANSI_Z, 'z' }, { "1", kVK_ANSI_1, '1' }, { "space", kVK_Space, ' ' },
+    };
+    NSEventModifierFlags f = 0;
+    if (!strncmp(name, "shift+", 6)) { f = NSEventModifierFlagShift; name += 6; }
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        if (!strcmp(name, keys[i].name)) return script_mac_code(keys[i].code, f && keys[i].code == kVK_Tab ? NSBackTabCharacter : keys[i].character, f);
+    return 0;
+}
 static int script_named_key(const char *name) {
+    if (!strncmp(name, "mac+", 4)) return script_apple_key(name + 4);
     uint64_t m = 0;
     NSEventModifierFlags mac = 0;
     if (strstr(name, "cmd+") || strstr(name, "opt+")) for (;;) {
@@ -1712,6 +1765,9 @@ static void *embed_reader(void *unused) {
 
 // Whether the trace waits to be asked for, see `Ltrace` in host/dispatch.s.
 volatile int mast_trace_waits;
+int64_t mast_trace_held(int64_t unused) { (void)unused; return mast_trace_waits; }
+// From the start, as the main thread comes to `mast_ui_main` only with the first window.
+__attribute__((constructor)) static void trace_waits(void) { mast_trace_waits = getenv("MAST_TRACE_LATER") != NULL; }
 
 void mast_ui_main(void) {
     // MAST_JIT_STATS=N tells the translator's counts every N seconds, for programs that show no window yet too.
@@ -1748,7 +1804,6 @@ void mast_ui_main(void) {
     // step a program is slow at is found so without the millions of calls before it.
     if (getenv("MAST_TRACE_LATER")) {
         static int token;
-        mast_trace_waits = 1;
         notify_register_dispatch("mast.trace", &token, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int t) { (void)t; mast_trace_waits = !mast_trace_waits; });
     }
     if (script && *script) { scripted = 1; mast_script_watch(); pthread_t t; pthread_create(&t, NULL, run_scripts, strdup(script)); pthread_detach(t); }

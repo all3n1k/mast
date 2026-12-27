@@ -490,6 +490,10 @@ SHCreateQueryCancelAutoPlayMoniker i32(ptr) stub 0x80004001 - shlobj_core
 AssocCreateForClasses i32(ptr,u32,ptr,ptr) stub 0x80004001 -
 AssocGetDetailsOfPropKey i32(ptr,ptr,ptr,ptr,ptr) stub 0x80004001 - shlobj_core
 
+module netaddress shellapi
+InitNetworkAddressControl bool() implemented
+MastNetAddressProc i64(handle,u32,u64,i64) implemented -
+
 module tray shellapi
 Shell_NotifyIconW bool(u32,ptr) implemented
 Shell_NotifyIconA bool(u32,ptr) implemented

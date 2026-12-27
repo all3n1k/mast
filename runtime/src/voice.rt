@@ -468,7 +468,7 @@ fn of_other<S: Sys>(s: &S, v: u64, w: u64) -> Result<(), Fault> {
 // What the standard classes hold.
 
 fn is_edit(kind: u64) -> bool { kind == window::B_EDIT || is_rich(kind) }
-fn is_rich(kind: u64) -> bool { kind >= crate::rich::B_RICH10 }
+fn is_rich(kind: u64) -> bool { kind >= crate::rich::B_RICH10 && kind <= crate::rich::B_RICH50 }
 /// An edit control's text, its selection and its lines.
 fn edit_text<S: Sys>(s: &S, v: u64, i: u64, w: u64) {
     if peek(w + W_STATE) == 0 { return; }

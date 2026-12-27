@@ -37,7 +37,7 @@ MORE = {
     'broker': ('tests/processes/broker.sh', {}), 'debug': ('tests/processes/debug.sh', {}), 'debugserver': ('tests/processes/debugserver.sh', {}), 'crash': ('tests/processes/crash.sh', {}),
     'rules': ('tests/processes/rules.sh', {}), 'choices': ('tests/processes/choices.sh', {}), 'engines': ('tests/processes/engines.sh', {}), 'options': ('tests/processes/options.sh', {}),
     'mods': ('tests/processes/mods.sh', {}), 'found': ('tests/processes/found.sh', {}), 'runtimes': ('tests/processes/runtimes.sh', {}), 'offline': ('tests/sockets/offline.sh', {}),
-    'confined': ('tests/sandbox/files.sh', {}), 'cards': ('tests/graphics/cards.sh', {}), 'hooks': ('tests/graphics/hooks.sh', {}), 'quit': ('tests/processes/quit.sh', {}), 'together': ('tests/processes/together.sh', {}), 'leftovers': ('tests/processes/leftovers.sh', {}), 'ending': ('tests/processes/ending.sh', {}), 'atonce': ('tests/processes/atonce.sh', {}), 'place': ('tests/processes/place.sh', {}),
+    'confined': ('tests/sandbox/files.sh', {}), 'cards': ('tests/graphics/cards.sh', {}), 'hooks': ('tests/graphics/hooks.sh', {}), 'mixed': ('tests/graphics/mixed.sh', {}), 'quit': ('tests/processes/quit.sh', {}), 'together': ('tests/processes/together.sh', {}), 'leftovers': ('tests/processes/leftovers.sh', {}), 'ending': ('tests/processes/ending.sh', {}), 'atonce': ('tests/processes/atonce.sh', {}), 'place': ('tests/processes/place.sh', {}), 'memory': ('tests/processes/memory.sh', {}),
     'm4': ('tests/exit/m4.sh', {}),
 }
 for name in 'audio input net gdiplus drawing media services'.split():
@@ -118,12 +118,13 @@ def signing(env):
 
 def job_file(name): return '%s/jobs/%s.json' % (DEV, name)
 def jobs():
+    """All jobs, the newest last. By name, resume would always come after full."""
     all = []
     for p in sorted(glob.glob(DEV + '/jobs/*.json')):
         j = json.load(open(p))
         if j.get('code') is None and not alive(j.get('pid')): j['code'] = 'stopped'
         all.append(j)
-    return all
+    return sorted(all, key=lambda j: j['began'])
 
 
 def start(kind, arguments):

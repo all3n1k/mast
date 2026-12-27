@@ -56,7 +56,7 @@ pub fn describe<S: Sys>(s: &S, o: u64, b: &mut Buffer<S>) -> Option<u64> {
             if fd >= NO_FD { return None; }
         }
         if device == 0 && !folder { share_place(s, o); }
-        if !folder { w = [device, peek(o + ACCESS), peek(o + STATE) & (SEEKS | file::STANDARD_STREAM), 0, 0]; }
+        if !folder { w = [device, peek(o + ACCESS), peek(o + STATE) & (SEEKS | file::STANDARD_STREAM | file::OVERLAPPED), 0, 0]; }
         if device == PIPE_DEVICE { let (how, left) = crate::named_pipe::given(o); w[3] = how; w[4] = left; }
         if device == 0 || device == PIPE_DEVICE { name = Wide { at: peek(o + file::FULL), count: peek(o + file::FULL + 8) }; }
     } else if kind == EVENT || kind == MUTANT || kind == SEMAPHORE {

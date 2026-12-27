@@ -238,6 +238,7 @@ fn run(s: &Mac, path: Wide, program: u64, work: bool, arguments: u64, count: u64
     let file = match s.open(found.root, found.path, O_READ) { Ok(f) => f, Err(_) => give_up(s, b"the program can't be read: ", program, b"", ACCESS_DENIED) };
     let read = pe::read_headers(s, file);
     let narrow = match read { Ok((h, b)) => pe::is_narrow(s, file, &h, b), Err(_) => false };
+    let mixed = match read { Ok((h, b)) => pe::is_mixed(s, file, &h, b), Err(_) => false };
     let older = read.is_ok() && crate::image::is_older(s, file);
     s.close(file);
     if let Ok((h, _)) = read { if h.machine == 0xAA64 {
@@ -245,6 +246,7 @@ fn run(s: &Mac, path: Wide, program: u64, work: bool, arguments: u64, count: u64
         s.set_p(ARM_ENTRY, host::mast_arm_start());
     } }
     let Ok((h, _)) = read else { give_up(s, b"this is no Windows program: ", program, b"", INVALID_IMAGE_FORMAT) };
+    if mixed { give_up(s, b"this program is an ARM64EC one, ARM64 code for x86-64 programs, which Mast doesn't run yet: ", program, b"", INVALID_IMAGE_FORMAT); }
     if h.library { give_up(s, b"this is a DLL, and not a program: ", program, b"", INVALID_IMAGE_FORMAT); }
     if narrow { crate::narrow_process::begin(s, if h.large { 0xFFFF0000 } else { 0x7FFE0000 }); }
     if s.arm() {
@@ -285,7 +287,7 @@ fn run(s: &Mac, path: Wide, program: u64, work: bool, arguments: u64, count: u64
     // Its DLLs are all there before translations are looked up or made, and none has run.
     module::bind_program(s, m)?;
     // mast-translate translates what the program has loaded and runs none of it.
-    if given.translating { s.exit(crate::translations::make(s)); }
+    if given.translating { let made = crate::translations::make(s); crate::pe::ending(s); s.exit(made); }
     s.set_p(GIVEN_ARGUMENTS, given.arguments);
     s.set_p(GIVEN_ENVIRONMENT, given.environment);
     if !s.arm() && crate::translations::use_cached(s) { crate::translations::start_translating(s, given.arguments, given.environment, 0); }

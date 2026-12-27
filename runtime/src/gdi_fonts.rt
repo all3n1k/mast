@@ -263,7 +263,7 @@ fn kerning_pairs<S: Sys>(s: &S, h: u64, most: u64, to: u64, narrow: bool) -> Ans
     let d = dc_of(s, h);
     if d == 0 { return Ok(0); }
     let (font, across, _, _) = dc_font(s, d);
-    // The table is the host's, which keeps it with the font: characters, and pixels in 65536ths, 8 bytes each.
+    // The table is the host's, which has it until the next font is asked for: characters, and pixels in 65536ths, 8 bytes each.
     let at = scratch(s, 8);
     poke(at, 0);
     let all = s.gdi(G_KERNING, font, at, 0, 0, 0, 0);

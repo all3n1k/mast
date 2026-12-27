@@ -333,6 +333,39 @@ pub fn safepoint<S: Sys>(s: &S) {
     hold(s);
 }
 
+/// Of the times below, in units of 100 ns: how long a process is left alone at first, how soon the next look comes, and the longest.
+const SOON: u64 = 100000000;
+const ALWAYS: u64 = 1;
+const NEXT_LOOK: u64 = 20000000;
+const LAST_LOOK: u64 = 36000000000;
+/// What a generation of the code cache has, and how much more code between two looks says that the program is at something new. A web page
+/// that moves makes some all the time.
+const PART_OF_CODE: u64 = 16 << 20;
+const FEW_BYTES: u64 = 1 << 20;
+/// A thread is about to wait: if the program is calm, the oldest code that was translated for it goes, as most of it was only for the
+/// start. What is wanted again comes back from the cache of translations. If much does, the next look is twice as late, so that
+/// what a program goes on using isn't dropped over and over. Not in a process that draws in a window of its own with the graphics
+/// processor: a game would stand still for a moment. True if the runtime's lock was let go meanwhile.
+pub fn calm<S: Sys>(s: &S) -> bool {
+    if s.arm() || s.p(DRAWS) != 0 || s.p(COLLECTOR) != 0 { return false; }
+    let now = s.ticks();
+    if now < s.p(CALM_AT) { return false; }
+    if s.p(CALM_AT) == 0 { s.set_p(CALM_AT, if s.always_calm() { ALWAYS } else { now + SOON }); s.set_p(CALM_STEP, NEXT_LOOK); return false; }
+    if s.p(CALM_AT) == ALWAYS { if s.trim_code(true) { collect_code(s); return true; } return false; }
+    let made = s.code_made();
+    let more = made - s.p(CALM_MADE);
+    s.set_p(CALM_MADE, made);
+    let dropped = s.p(CALM_DROPPED) != 0;
+    s.set_p(CALM_DROPPED, 0);
+    let back = dropped && more > PART_OF_CODE / 2;
+    if back { s.set_p(CALM_STEP, least(2 * s.p(CALM_STEP), LAST_LOOK)); } else if dropped { s.set_p(CALM_STEP, NEXT_LOOK); }
+    s.set_p(CALM_AT, now + s.p(CALM_STEP));
+    if back || !dropped && more > FEW_BYTES || !s.trim_code(false) { return false; }
+    s.set_p(CALM_DROPPED, 1);
+    collect_code(s);
+    true
+}
+
 /// What the count of a thread that was stopped for a collection has more, above all that the program counts itself.
 const COLLECTING: u64 = 1 << 32;
 /// And what it has more while another thread tells a debugger of an event, see `debug`.

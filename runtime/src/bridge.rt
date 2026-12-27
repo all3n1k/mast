@@ -209,6 +209,7 @@ fn answer<S: Sys>(s: &S, what: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
         17 => {
             let w = window::any(s, a);
             if w == 0 { return 0; }
+            s.set_p(DRAWS, 1);
             if peek(w + window::W_FLAGS) & window::F_LAYER == 0 {
                 poke(w + window::W_FLAGS, peek(w + window::W_FLAGS) | window::F_LAYER);
                 s.set_p(LAYERS, s.p(LAYERS) + 1);

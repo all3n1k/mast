@@ -53,7 +53,7 @@
 #define CODE_32 (LDT_CODE << 3 | 7)
 #define LDT_THREADS 128
 
-// Behind the image, for a program that runs with the Mac's gs (MAST_INTEL_GS=shared), whose first words are then the TEB's: the Mac's
+// Behind the image, for a program that runs with the Mac's gs, as all do without MAST_INTEL_GS=own, whose first words are then the TEB's: the Mac's
 // own words, what the TEB had when they went there, and how far that is. See `words_in` in dispatch.s.
 #define W_OWN 0x200
 #define W_GIVEN 0x280

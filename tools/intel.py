@@ -84,12 +84,15 @@ pub fn put32<S: Vm>(s: &S, at: u64, value: u64) {
     ('host/bundles.m', '@"LSMinimumSystemVersion": @"27.0"', '@"LSMinimumSystemVersion": @"15.0"'),
     # The array of a thread's blocks is also in the Mac's slots, if the thread runs with those.
     ('runtime/src/module.rt', 'else { poke(peek(t + TEB) + 0x58, at); } }', 'else { crate::host::mast_intel_array(t, at); } }'),
-    ('runtime/src/host.rt', 'pub fn mast_arm_apart(a: u64, b: u64) -> u64 { 0 }', 'pub fn mast_arm_apart(a: u64, b: u64) -> u64 { 0 }\npub fn mast_intel_array(a: u64, b: u64) -> u64 { 0 }'),
-    ('runtime/imports', 'mast_arm_apart runtime::host::mast_arm_apart ii>i', 'mast_arm_apart runtime::host::mast_arm_apart ii>i\nmast_intel_array runtime::host::mast_intel_array ii>i'),
+    ('runtime/src/host.rt', 'pub fn mast_arm_apart(a: u64, b: u64) -> u64 { 0 }', 'pub fn mast_arm_apart(a: u64, b: u64) -> u64 { 0 }\npub fn mast_intel_array(a: u64, b: u64) -> u64 { 0 }\npub fn mast_intel_slot(a: u64, b: u64, c: u64) -> u64 { 0 }'),
+    ('runtime/imports', 'mast_arm_apart runtime::host::mast_arm_apart ii>i', 'mast_arm_apart runtime::host::mast_arm_apart ii>i\nmast_intel_array runtime::host::mast_intel_array ii>i\nmast_intel_slot runtime::host::mast_intel_slot iii>i'),
+    # And so are its first 64 variables, for programs that read them by gs, see host/intel/signals.c.
+    ('runtime/src/k_base.rt', 'while t != 0 { poke(tls_place_of(s, peek(t + TEB), i), 0); t', 'while t != 0 { poke(tls_place_of(s, peek(t + TEB), i), 0); crate::host::mast_intel_slot(t, i, 0); t'),
+    ('runtime/src/k_base.rt', 'else { poke(tls_place(s, i), value); } Ok(1)', 'else { poke(tls_place(s, i), value); crate::host::mast_intel_slot(s.thread(), i, value); } Ok(1)'),
     # What is past the first words of the TEB is found by its address, not by gs, for the same reason.
     ('signatures/guest.s', '    mov dword ptr gs:[0x68], 0\n    mov rax, gs:[rax * 8 + 0x1480]', '    mov dword ptr gs:[0x68], 0\n    mov rdx, gs:[0x30]\n    mov rax, [rdx + rax * 8 + 0x1480]'),
     ('signatures/guest.s', '    jae 1f\n    mov rax, gs:[rax * 8 + 0x1480]', '    jae 1f\n    mov rdx, gs:[0x30]\n    mov rax, [rdx + rax * 8 + 0x1480]'),
-    ('signatures/guest.s', '    mov gs:[rax * 8 + 0x1480], rdx', '    mov r8, gs:[0x30]\n    mov [r8 + rax * 8 + 0x1480], rdx'),
+    ('signatures/guest.s', '    mov gs:[rax * 8 + 0x1480], rdx', '    mov gs:[rax * 8 + 0x1480], rdx\n    mov r8, gs:[0x30]\n    mov [r8 + rax * 8 + 0x1480], rdx'),
     ('signatures/guest.s', '    mov rdx, gs:[0x1780]\n    test rdx, rdx\n    jz 9f\n    mov dword', '    mov rdx, gs:[0x30]\n    mov rdx, [rdx + 0x1780]\n    test rdx, rdx\n    jz 9f\n    mov dword'),
     ('signatures/guest.s', '    mov rdx, gs:[0x1780]\n    test rdx, rdx\n    jz 9f\n    mov rax', '    mov rdx, gs:[0x30]\n    mov rdx, [rdx + 0x1780]\n    test rdx, rdx\n    jz 9f\n    mov rax'),
     ('signatures/guest.s', '    mov r8, gs:[0x1780]', '    mov r8, gs:[0x30]\n    mov r8, [r8 + 0x1780]'),

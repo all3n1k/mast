@@ -5,7 +5,7 @@
 //! compared with the file or the image before it is used, and what doesn't fit is INVALID_IMAGE_FORMAT.
 
 use crate::effects::*;
-use crate::own::{Wide, fill, scratch};
+use crate::own::{Wide, copy, fill, give_back, keep, scratch};
 use crate::state::*;
 use crate::status::*;
 use crate::vm;
@@ -123,30 +123,177 @@ fn place(h: &Headers, b: u64, offset: u64) -> Option<u64> {
 }
 /// Whether an image has nothing but .NET's own code, which runs in processes of either kind.
 pub fn only_il<S: Sys>(s: &S, file: u64, h: &Headers, b: u64) -> bool { match runtime(s, file, h, b) { Some((flags, _)) => flags & IL_ONLY != 0, None => false } }
+/// Whether a file that says it is for x86-64 has ARM64 code among its own, as ARM64EC ones do: IMAGE_LOAD_CONFIG_DIRECTORY64, the
+/// directory 10, has CHPEMetadataPointer at 200, and that isn't 0.
+pub fn is_mixed<S: Sys>(s: &S, file: u64, h: &Headers, b: u64) -> bool {
+    let o = b + h.at + 24;
+    if h.machine != 0x8664 || h.directories <= 10 || peek16(o) != 0x20B || peek32(o + 112 + 80) == 0 { return false; }
+    let Some(at) = place(h, b, peek32(o + 112 + 80)) else { return false; };
+    let c = scratch(s, 208);
+    s.read(file, c, 208, Some(at)).unwrap_or(0) == 208 && peek32(c) >= 208 && peek(c + 200) != 0
+}
 /// Whether a program runs in a 32-bit process: one for 32-bit x86, unless it is for .NET and for any processor.
 pub fn is_narrow<S: Sys>(s: &S, file: u64, h: &Headers, b: u64) -> bool {
     h.machine == 0x14C && match runtime(s, file, h, b) { Some((flags, _)) => flags & IL_ONLY == 0 || flags & NARROW_ONLY != 0, None => true }
 }
 
+// The processes of a session share the pages of an image, as those of Windows do: Steam has nine, and most of them have 200 MB of
+// the same browser. The first one lays the image out in a file of the session's folder, moved to where it has it. The others map
+// that file at the same address, and what a process writes to is its own from then on. After the image the file has a page that says
+// whether it is whole, where the image has to be, and which file it is of.
+const STATE_OF: u64 = 0;
+const PLACE_OF: u64 = 8;
+const FACTS: u64 = 16;
+pub const FACT_COUNT: u64 = 6;
+const LAST_PAGE: u64 = 4096;
+/// "MASTIMG1", and what a file says that will never be whole.
+const WHOLE: u64 = 0x31474D49_5453414D;
+const GIVEN_UP: u64 = 1;
+/// What a smaller image takes isn't worth a file.
+const LEAST_SHARED: u64 = 0x40000;
+/// The disk keeps so much free.
+const LEAST_FREE: u64 = 2 << 30;
+/// In a list at SHARED_IMAGES, which files the process has open: the next, the descriptor, and the name of 18 bytes. They stay open
+/// until it ends, as their locks tell the others that they are in use.
+const I_NEXT: u64 = 0;
+const I_FILE: u64 = 8;
+const I_NAME: u64 = 16;
+const I_SIZE: u64 = 40;
+
+/// Whether an image's pages can be a file's: its sections follow each other without a gap, at multiples of a page.
+fn sharable(h: &Headers, b: u64) -> bool {
+    if h.alignment != 4096 || h.size < LEAST_SHARED { return false; }
+    let mut last = round_up(h.headers, 4096);
+    let mut i = 0u64;
+    while i < h.sections {
+        let x = b + h.section_table + 40 * i;
+        let (size, at, raw) = (peek32(x + 8), peek32(x + 12), peek32(x + 16));
+        if at != last { return false; }
+        last = round_up(at + if size == 0 { raw } else { size }, 4096);
+        i += 1;
+    }
+    last == round_up(h.size, 4096)
+}
+
+/// The session's file of `whole` bytes for what these FACT_COUNT facts tell, and whether it is there already. None if there can't be one.
+pub fn shared_file<S: Sys>(s: &S, whole: u64, facts: u64) -> Option<(u64, bool)> {
+    let mut hash = 0xCBF29CE484222325u64;
+    for i in 0..FACT_COUNT { hash = (hash ^ peek(facts + 8 * i)).wrapping_mul(0x9E3779B97F4A7C15); hash = hash ^ (hash >> 29); }
+    let name = scratch(s, 24);
+    poke8(name, 105);
+    for k in 0..16u64 { let d = (hash >> (60 - 4 * k)) & 15; poke8(name + 1 + k, if d < 10 { 48 + d } else { 87 + d }); }
+    poke8(name + 17, 0);
+    let mut i = s.p(SHARED_IMAGES);
+    while i != 0 {
+        if peek(i + I_NAME) == peek(name) && peek(i + I_NAME + 8) == peek(name + 8) { return Some((peek(i + I_FILE), true)); }
+        i = peek(i + I_NEXT);
+    }
+    let Ok((fd, there, _)) = s.share(name, whole + LAST_PAGE) else { return None; };
+    let i = keep(I_SIZE);
+    poke(i + I_FILE, fd);
+    copy(i + I_NAME, name, 18);
+    poke(i + I_NEXT, s.p(SHARED_IMAGES));
+    s.set_p(SHARED_IMAGES, i);
+    Some((fd, there))
+}
+/// Where the image of the file has to be, once another process has written all of it. None if that doesn't happen.
+pub fn shared_place<S: Sys>(s: &S, fd: u64, whole: u64, facts: u64) -> Option<u64> {
+    let c = scratch(s, FACTS + 8 * FACT_COUNT);
+    let mut tries = 0u64;
+    loop {
+        if s.read(fd, c, FACTS + 8 * FACT_COUNT, Some(whole)) != Ok(FACTS + 8 * FACT_COUNT) { return None; }
+        let state = peek(c + STATE_OF);
+        if state == WHOLE { break; }
+        // Two seconds. It takes a tenth for 200 MB.
+        if state == GIVEN_UP || tries == 1000 { return None; }
+        tries += 1;
+        s.sleep(20000);
+    }
+    for i in 0..FACT_COUNT { if peek(c + FACTS + 8 * i) != peek(facts + 8 * i) { return None; } }
+    Some(peek(c + PLACE_OF))
+}
+/// Writes the image at `base`, which is whole and moved, to its file, and makes the file's pages the image's.
+fn give_image<S: Sys>(s: &S, fd: u64, h: &Headers, facts: u64, base: u64) {
+    let size = round_up(h.size, 4096);
+    if give(s, fd, size, facts, base, base) { s.map_file(base, size, fd, 0, false); }
+}
+/// Writes the `size` bytes at `from` to such a file, and that it is whole. If it can't, that nobody is to wait for it.
+pub fn give<S: Sys>(s: &S, fd: u64, size: u64, facts: u64, from: u64, base: u64) -> bool {
+    let c = scratch(s, FACTS + 8 * FACT_COUNT);
+    copy(c + FACTS, facts, 8 * FACT_COUNT);
+    poke(c + PLACE_OF, base);
+    let good = s.space(fd).1 >= LEAST_FREE + size && s.write(fd, from, size, Some(0)) == Ok(size);
+    poke(c + STATE_OF, if good { WHOLE } else { GIVEN_UP });
+    let told = s.write(fd, c, FACTS + 8 * FACT_COUNT, Some(size)).is_ok();
+    good && told
+}
+/// The same when there is nothing to give.
+pub fn give_up<S: Sys>(s: &S, fd: u64, size: u64) {
+    let c = scratch(s, 8);
+    poke(c, GIVEN_UP);
+    let _ = s.write(fd, c, 8, Some(size));
+}
+/// The process ends: the files that no other has go.
+pub fn ending<S: Sys>(s: &S) {
+    let mut i = s.p(SHARED_IMAGES);
+    s.set_p(SHARED_IMAGES, 0);
+    while i != 0 { s.unshare(i + I_NAME, peek(i + I_FILE)); i = peek(i + I_NEXT); }
+}
+
 /// Puts an image into the guest's memory: where, and whether that is where it wanted to be.
 pub fn map<S: Sys>(s: &S, file: u64) -> Result<(u64, Headers), u64> {
     let (h, b) = read_headers(s, file)?;
-    let whole = s.stat_open(file).map_err(from_host)?.size;
+    let stat = s.stat_open(file).map_err(from_host)?;
+    let whole = stat.size;
+    if sharable(&h, b) && s.shares_images() {
+        let facts = keep(8 * FACT_COUNT);
+        poke(facts, stat.volume);
+        poke(facts + 8, stat.id);
+        poke(facts + 16, whole);
+        poke(facts + 24, stat.written);
+        poke(facts + 32, stat.changed);
+        poke(facts + 40, h.size);
+        let r = map_shared(s, file, &h, b, whole, facts);
+        give_back(facts);
+        if let Some(r) = r { return r; }
+    }
     let Some(base) = vm::image(s, h.base, h.size, h.library) else { return Err(NO_MEMORY); };
     match fill_image(s, file, &h, b, whole, base) {
         Ok(()) => Ok((base, h)),
         Err(e) => { vm::drop_image(s, base); Err(e) }
     }
 }
+/// The same with the session's file of the image. None if this process has to have pages of its own.
+fn map_shared<S: Sys>(s: &S, file: u64, h: &Headers, b: u64, whole: u64, facts: u64) -> Option<Result<(u64, Headers), u64>> {
+    let (fd, there) = shared_file(s, round_up(h.size, 4096), facts)?;
+    let wanted = if there { shared_place(s, fd, round_up(h.size, 4096), facts)? } else { h.base };
+    let base = vm::image(s, wanted, h.size, h.library)?;
+    if there && base != wanted { vm::drop_image(s, base); return None; }
+    let from = if there { Shared::Has(fd) } else { Shared::Gets(fd, facts) };
+    Some(match fill_from(s, file, h, b, whole, base, from) {
+        Ok(()) => Ok((base, *h)),
+        Err(e) => {
+            if !there { give_up(s, fd, round_up(h.size, 4096)); }
+            vm::drop_image(s, base);
+            Err(e)
+        }
+    })
+}
 
-pub fn fill_image<S: Sys>(s: &S, file: u64, h: &Headers, b: u64, whole: u64, base: u64) -> Result<(), u64> {
+/// What an image's shared file is to the process that maps it: none, one that has the image, or one that gets it.
+#[derive(Clone, Copy)]
+enum Shared { No, Has(u64), Gets(u64, u64) }
+
+pub fn fill_image<S: Sys>(s: &S, file: u64, h: &Headers, b: u64, whole: u64, base: u64) -> Result<(), u64> { fill_from(s, file, h, b, whole, base, Shared::No) }
+fn fill_from<S: Sys>(s: &S, file: u64, h: &Headers, b: u64, whole: u64, base: u64, shared: Shared) -> Result<(), u64> {
+    let has = match shared { Shared::Has(_) => true, _ => false };
     // An image with sections smaller than a page is one block with all rights, at the places of the file.
     let flat = h.alignment < 4096;
     if !vm::image_pages(s, base, if flat { h.size } else { h.headers }, if flat { 0x40 } else { 0x04 }) { return Err(NO_MEMORY); }
     // A tool that adds a section to a finished program may leave its entry past what the header says the headers take, as the
     // one that Steam's own protection is in. Windows runs such a program.
     let table = h.section_table + 40 * h.sections;
-    load(s, file, base, if h.headers < table && !flat && table <= 4096 { table } else { h.headers }, 0)?;
+    if !has { load(s, file, base, if h.headers < table && !flat && table <= 4096 { table } else { h.headers }, 0)?; }
     let mut last = round_up(h.headers, h.alignment);
     let mut i = 0u64;
     while i < h.sections {
@@ -162,14 +309,19 @@ pub fn fill_image<S: Sys>(s: &S, file: u64, h: &Headers, b: u64, whole: u64, bas
         if from != 0 && count != 0 {
             if from > whole || count > whole - from { return Err(INVALID_IMAGE_FORMAT); }
             if at + count > round_up(h.size, 4096) { return Err(INVALID_IMAGE_FORMAT); }
-            load(s, file, base + at, count, from)?;
+            if !has { load(s, file, base + at, count, from)?; }
         }
         i += 1;
     }
-    if base != h.base {
+    if base != h.base && !has {
         relocate(s, base, h)?;
         // Its header says where it is now, as Windows has it.
         base_field(base, h.at, base);
+    }
+    match shared {
+        Shared::No => {}
+        Shared::Has(fd) => if !s.map_file(base, round_up(h.size, 4096), fd, 0, false) { return Err(NO_MEMORY); },
+        Shared::Gets(fd, facts) => give_image(s, fd, h, facts, base),
     }
     // The rights come last, since the relocations may be in pages that the program can't write.
     if !flat && !vm::image_pages(s, base, h.headers, 0x02) { return Err(NO_MEMORY); }

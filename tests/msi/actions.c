@@ -37,13 +37,15 @@ __declspec(dllexport) UINT __stdcall Now(MSIHANDLE session) {
     MsiCloseHandle(told);
     return ERROR_SUCCESS;
 }
-// Later: its data says the file that it writes.
+// Later: its data says the file that it writes. With 0x800 in its type it runs as the system, elevated, and otherwise as the user.
 __declspec(dllexport) UINT __stdcall Later(MSIHANDLE session) {
     char path[300], line[100], product[64];
-    DWORD n = sizeof path, m = sizeof product;
+    DWORD n = sizeof path, m = sizeof product, elevated = 9, size;
+    HANDLE token;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) GetTokenInformation(token, TokenElevation, &elevated, sizeof elevated, &size);
     if (MsiGetPropertyA(session, "CustomActionData", path, &n)) return ERROR_INSTALL_FAILURE;
     MsiGetPropertyA(session, "ProductCode", product, &m);
-    wsprintfA(line, "%d %d %s", (int)sizeof(void *) * 8, MsiGetMode(session, MSIRUNMODE_SCHEDULED) | MsiGetMode(session, MSIRUNMODE_ROLLBACK) << 1, product);
+    wsprintfA(line, "%d %d %d %s", (int)sizeof(void *) * 8, MsiGetMode(session, MSIRUNMODE_SCHEDULED) | MsiGetMode(session, MSIRUNMODE_ROLLBACK) << 1, (int)elevated, product);
     put(path, line);
     return ERROR_SUCCESS;
 }

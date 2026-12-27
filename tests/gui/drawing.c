@@ -652,6 +652,99 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM l) {
     if (m == WM_DESTROY && !GetParent(w)) PostQuitMessage(0);
     return DefWindowProcW(w, m, a, l);
 }
+// Glyphs: a program that reads the font's own table of them, as Qt and HarfBuzz do, gives GDI what it finds there.
+static unsigned big(const BYTE *p) { return p[0] << 8 | p[1]; }
+static unsigned glyph_by_table(const BYTE *t, unsigned c) {
+    for (unsigned i = 0; i < big(t + 2); i++) {
+        const BYTE *r = t + 4 + 8 * i, *s = t + (big(r + 4) << 16 | big(r + 6));
+        // Format 4, the characters of 16 bits, and format 12, runs of characters.
+        if (big(s) == 4) {
+            unsigned n = big(s + 6) / 2;
+            const BYTE *end = s + 14, *start = end + 2 * n + 2, *delta = start + 2 * n, *range = delta + 2 * n;
+            for (unsigned k = 0; k < n; k++) if (c <= big(end + 2 * k)) {
+                if (c < big(start + 2 * k)) return 0;
+                if (!big(range + 2 * k)) return (c + big(delta + 2 * k)) & 0xFFFF;
+                unsigned g = big(range + 2 * k + big(range + 2 * k) + 2 * (c - big(start + 2 * k)));
+                return g ? (g + big(delta + 2 * k)) & 0xFFFF : 0;
+            }
+        } else if (big(s) == 12) {
+            #define FOUR(p) (big(p) << 16 | big((p) + 2))
+            for (unsigned k = 0; k < FOUR(s + 12); k++) { const BYTE *g = s + 16 + 12 * k; if (c >= FOUR(g) && c <= FOUR(g + 4)) return FOUR(g + 8) + c - FOUR(g); }
+        }
+    }
+    return 0;
+}
+static void glyphs(void) {
+    static const WCHAR *const faces[] = { L"Arial", L"Segoe UI", L"Tahoma" };
+    static const WCHAR text[] = L"Lesta Agility, \x0418\x0433\x0440\x044B 7";
+    enum { N = sizeof text / sizeof *text - 1 };
+    static DWORD drawn[W * H];
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, BLACK); SetTextAlign(dc, TA_LEFT | TA_TOP); SelectObject(dc, GetStockObject(BLACK_BRUSH));
+    for (int f = 0; f < 3; f++) {
+        int before_it = failures;
+        HFONT font = CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, faces[f]), old = SelectObject(dc, font);
+        DWORD size = GetFontData(dc, 0x70616D63, 0, 0, 0);
+        BYTE *table = malloc(size);
+        check(size != GDI_ERROR && GetFontData(dc, 0x70616D63, 0, table, size) == size, "the table cmap");
+        WORD g[N], one[2];
+        same(GetGlyphIndicesW(dc, text, N, g, 0), N, "GetGlyphIndices");
+        // The Mac's Segoe UI has no Cyrillic. It is drawn all the same, by numbers that the font has no glyph for, and said to be lacking.
+        int good = 0, other = 0; WORD marked[N];
+        GetGlyphIndicesW(dc, text, N, marked, GGI_MARK_NONEXISTING_GLYPHS);
+        for (int i = 0; i < N; i++) { unsigned have = glyph_by_table(table, text[i]); good += g[i] && (have ? g[i] == have && marked[i] == have : f == 1 && text[i] > 0x400 && marked[i] == 0xFFFF); other += g[i] != text[i]; }
+        same(good, N, "glyphs as the table has them");
+        check(other > 0, "they aren't the characters");
+        free(table);
+        check(GetGlyphIndicesW(dc, L"A\xFFFF", 2, one, GGI_MARK_NONEXISTING_GLYPHS) == 2 && one[0] == g[6] && one[1] == 0xFFFF, "one that the font lacks, marked");
+        check(GetGlyphIndicesW(dc, L"\xFFFF", 1, one, 0) == 1 && one[0] == 0, "one that the font lacks");
+        // The same measures by characters and by glyphs.
+        SIZE a, b, c; int fits, fits_i, dx[N], dx_i[N];
+        check(GetTextExtentPoint32W(dc, text, N, &a) && GetTextExtentPointI(dc, g, N, &b) && a.cx == b.cx && a.cy == b.cy && a.cx > 60, "GetTextExtentPointI");
+        check(GetTextExtentExPointW(dc, text, N, 50, &fits, dx, &a) && GetTextExtentExPointI(dc, g, N, 50, &fits_i, dx_i, &c) && fits == fits_i && fits > 0 && fits < N && !memcmp(dx, dx_i, sizeof dx), "GetTextExtentExPointI");
+        int bad = 0;
+        for (int i = 0; i < N; i++) {
+            INT w, v; ABC x, y; GLYPHMETRICS m, k; MAT2 same_size = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+            bad += !GetCharWidth32W(dc, text[i], text[i], &w) || !GetCharWidthI(dc, g[i], 1, NULL, &v) || w != v;
+            bad += !GetCharABCWidthsW(dc, text[i], text[i], &x) || !GetCharABCWidthsI(dc, 0, 1, g + i, &y) || memcmp(&x, &y, sizeof x);
+            DWORD p = GetGlyphOutlineW(dc, text[i], GGO_GRAY8_BITMAP, &m, 0, NULL, &same_size), q = GetGlyphOutlineW(dc, g[i], GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX, &k, 0, NULL, &same_size);
+            bad += p == GDI_ERROR || p != q || memcmp(&m, &k, sizeof m);
+            if (p && p != GDI_ERROR && p == q) {
+                BYTE *u = calloc(2, p);
+                bad += GetGlyphOutlineW(dc, text[i], GGO_GRAY8_BITMAP, &m, p, u, &same_size) != p || GetGlyphOutlineW(dc, g[i], GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX, &k, p, u + p, &same_size) != p || memcmp(u, u + p, p);
+                free(u);
+            }
+        }
+        same(bad, 0, "each glyph's widths and outline");
+        // And the same pixels, on the line, turned, as a path, and with steps of the program's own and wider blanks.
+        for (int way = 0; way < 4; way++) {
+            HFONT turned = 0, before = 0;
+            int steps[N]; for (int i = 0; i < N; i++) steps[i] = 9;
+            if (way == 1) { turned = CreateFontW(-15, 0, 300, 300, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, faces[f]); before = SelectObject(dc, turned); }
+            if (way == 3) SetTextJustification(dc, 20, 3);
+            for (int by = 0; by < 2; by++) {
+                clear();
+                if (way == 2) BeginPath(dc);
+                check(ExtTextOutW(dc, 5, way == 1 ? 120 : 20, by ? ETO_GLYPH_INDEX : 0, NULL, by ? (LPCWSTR)g : text, N, way == 0 && f == 1 ? steps : NULL), "ExtTextOut");
+                if (way == 2) { EndPath(dc); FillPath(dc); }
+                GdiFlush();
+                if (!by) memcpy(drawn, bits, sizeof drawn);
+            }
+            check(count(WHITE) < W * H - 100 && !memcmp(drawn, bits, sizeof drawn), way == 0 ? "text drawn by its glyphs" : way == 1 ? "turned text drawn by its glyphs" : way == 2 ? "a path of text by its glyphs" : "justified text drawn by its glyphs");
+            if (way == 1) { SelectObject(dc, before); DeleteObject(turned); }
+            if (way == 3) SetTextJustification(dc, 0, 0);
+        }
+        clear();
+        ExtTextOutA(dc, 5, 20, ETO_GLYPH_INDEX, NULL, (LPCSTR)g, N, NULL);
+        GdiFlush(); memcpy(drawn, bits, sizeof drawn); clear(); TextOutW(dc, 5, 20, text, N); GdiFlush();
+        check(!memcmp(drawn, bits, sizeof drawn), "ExtTextOutA with glyphs");
+        WORD placed[N]; GCP_RESULTSW r = { .lStructSize = sizeof r, .lpGlyphs = (LPWSTR)placed, .nGlyphs = N };
+        placed[0] = 0;
+        check(GetCharacterPlacementW(dc, text, N, 0, &r, 0) && r.nGlyphs == N && !memcmp(placed, g, sizeof g), "GetCharacterPlacement's glyphs");
+        SelectObject(dc, old); DeleteObject(font);
+        if (failures != before_it) printf("  with %ls\n", faces[f]);
+    }
+}
+
 static void pump(int ms) { DWORD end = GetTickCount() + ms; MSG m; do { while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } Sleep(5); } while (GetTickCount() < end); }
 static HWND window(HWND parent, int x, int y, int w, int h, COLORREF c) {
     HWND n = CreateWindowExW(0, L"MastShape", L"Mast Shape", parent ? WS_CHILD : WS_POPUP, x, y, w, h, parent, 0, GetModuleHandleW(0), 0);
@@ -747,7 +840,7 @@ int main(int argc, char **argv) {
     dc = CreateCompatibleDC(0);
     HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, 0, 0);
     SelectObject(dc, bm);
-    paths(); transforms(); pens(); states(); masks(); fonts(); texts(); windows_();
+    paths(); transforms(); pens(); states(); masks(); fonts(); texts(); glyphs(); windows_();
     printf("drawing (%d bits): %d of %d checks passed\n", (int)sizeof(void *) * 8, checks - failures, checks);
     return failures != 0;
 }
